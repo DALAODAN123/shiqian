@@ -138,6 +138,59 @@ test('freegg 和 AgentRouter 只读余额标签旁的金额，不把别的金额
     assert.deepEqual(await log(),[[],0]);
   }
 });
+// The freegg overview puts a health indicator beside the label. The amount
+// occupies its own row, just before a second grid of unrelated metrics.
+function freeCard(value, status = '正常', title = '剩余额度') {
+  return '<section><div style="display:flex;justify-content:space-between">' +
+    '<span>' + title + '</span><span style="display:flex"><span aria-hidden="true"></span><span>' +
+    status + '</span></span></div><div class="amount">' + value + '</div>' +
+    '<div><div><span>近 24 小时消耗</span><div>$82.70</div></div>' +
+    '<div><span>可用时长</span><div>7 天</div></div></div></section>';
+}
+async function freeOverview(html) {
+  await fixture(free + 'overview');
+  await page.evaluate(content => {
+    document.body.innerHTML = '<h3>用量概览</h3><div>历史消耗</div><div>$899</div>' +
+      content + '<button onclick="window.clicks++">钱包</button>';
+  }, html);
+}
+test('freegg 概览从标题与状态的下一行取余额，单查和访问后刷新都可读', async () => {
+  await freeOverview(freeCard('$1,234.50'));
+  assert.deepEqual(await read(free), {total:1234.5,unit:'$'});
+  assert.deepEqual(await read(free,true), {total:1234.5,unit:'$'});
+  assert.deepEqual(await log(), [[],0]);
+});
+test('freegg 正常、余额偏低和耗尽时仍使用金额行，保留零和小数', async () => {
+  for (const [label, status, value, total, unit] of [
+    ['剩余额度','余额偏低','$0.0025',0.0025,'$'],
+    ['剩余额度','余额已耗尽','$0',0,'$'],
+    ['剩餘額度','正常','CN¥1,208.10',1208.1,'¥'],
+    ['Credit remaining','Healthy','US$1,300',1300,'$'],
+    ['Credit remaining','Low balance','¥0.20',0.2,'¥'],
+    ['Credit remaining','Balance depleted','-$1.10',-1.1,'$'],
+    ['剩余额度','正常','12.3k',12300,'额度']
+  ]) {
+    await freeOverview(freeCard(value, status, label));
+    assert.deepEqual(await read(free), {total,unit}, status);
+  }
+});
+test('freegg 余额仍在加载或内容冲突时不采集附近的消费、奖励和隐藏数字', async () => {
+  for (const content of [
+    freeCard('—'), freeCard(''), freeCard('￥4<br>奖励 $8'), freeCard('上次消耗 $80'),
+    freeCard('$0').replace('class="amount"','class="animate-pulse"'),
+    freeCard('$20').replace('<section>','<section aria-busy="true">'),
+    '<div hidden>' + freeCard('$19') + '</div>', freeCard('$40') + freeCard('$41'),
+    freeCard('$80','近 24 小时消耗')
+  ]) {
+    await freeOverview(content);
+    assert.equal(await read(free),'wait');
+  }
+  await page.evaluate(() => { document.querySelector('section span span:last-child').textContent='正常'; });
+  assert.deepEqual(await read(free),{total:80,unit:'$'});
+  await page.evaluate(() => { history.replaceState(null,'','/dashboard/models'); });
+  assert.equal(await read(free),'wait');
+  assert.deepEqual(await log(), [[],0]);
+});
 test('备用域名控制台重定向可读，换域和登录页不会沿用旧余额', async () => {
   const url = 'https://ps.air-outer.com/console/topup';
   await fixture(url);

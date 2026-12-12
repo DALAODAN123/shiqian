@@ -47,20 +47,33 @@
     if (!match) return null;
     return amount(match[2].replace(/,/g, ''), match[1] || (match[3] === 'USD' ? '$' : '额度'));
   }
+  function freeggAmount(value) {
+    // The dashboard uses Intl currency formatting or a compact token count.
+    const text = value.trim().replace(/^(-?)US\$/i, '$1$$').replace(/^(-?)CN¥/i, '$1¥')
+      .replace(/^-\s*([$¥￥])\s*/, '$1-');
+    const tokens = text.match(/^(-?\d+(?:\.\d+)?)k$/i);
+    return tokens ? amount(Number(tokens[1]) * 1000, '额度') : displayed(text);
+  }
+  function freeggHeader(row, label) {
+    // The health badge shares the title row. Only the next row is the balance.
+    if (row.firstElementChild !== label || row.childElementCount !== 2) return false;
+    const status = row.lastElementChild.innerText.trim();
+    return /^(正常|余额偏低|餘額偏低|余额已耗尽|餘額已耗盡|healthy|low balance|balance depleted)$/i.test(status);
+  }
   // Require the amount immediately associated with a visible balance label. Do not
   // treat a cost, today's reward, or a number in the transaction table as credit.
   function cardBalance() {
-    const labels = kind === 'free' ? /^(剩余额度|credit remaining)$/i :
+    const labels = kind === 'free' ? /^(剩余额度|剩餘額度|credit remaining)$/i :
       /^(当前余额|账户余额|余额|剩余额度|current balance|account balance|remaining quota|available balance|balance)$/i;
     const matches = [];
     for (const el of document.querySelectorAll('span,div,p,dt,h2,h3,h4,h5,small,strong')) {
       if (el.childElementCount > 3 || !visible(el) || !labels.test(el.innerText.trim()) ||
           el.closest('tr,[role="row"],[aria-busy="true"]')) continue;
       for (const box of [el, el.parentElement]) {
-        if (!box || !labels.test(box.innerText.trim())) break;
+        if (!box || !(labels.test(box.innerText.trim()) || (kind === 'free' && freeggHeader(box, el)))) break;
         const next = box.nextElementSibling;
         if (!visible(next) || next.matches('[aria-busy="true"],.skeleton,.animate-pulse')) continue;
-        const item = displayed(next.innerText.split('\n')[0]);
+        const item = kind === 'free' ? freeggAmount(next.innerText) : displayed(next.innerText.split('\n')[0]);
         if (item) { matches.push(item); break; }
       }
     }

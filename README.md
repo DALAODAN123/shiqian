@@ -1,6 +1,10 @@
-# 拾签 1.3.1
+# 拾签 1.3.2
 
-安卓安装包在 [Releases · v1.3.1](https://github.com/WCX0221/shiqian/releases/tag/v1.3.1)（[Shiqian-1.3.1.apk](https://github.com/WCX0221/shiqian/releases/download/v1.3.1/Shiqian-1.3.1.apk)），可从 v1.3.0 覆盖升级。应用标识为 cn.shijian.shiqian，最低 Android 7.0，使用手机的 Android System WebView，仅申请联网权限。升级时直接安装新包，保留原来的应用数据。
+安卓安装包在 [Releases · v1.3.2](https://github.com/WCX0221/shiqian/releases/tag/v1.3.2)（[Shiqian-1.3.2.apk](https://github.com/WCX0221/shiqian/releases/download/v1.3.2/Shiqian-1.3.2.apk)），可从 v1.3.1 覆盖升级。应用标识为 cn.shijian.shiqian，最低 Android 7.0，使用手机的 Android System WebView，仅申请联网权限。升级时直接安装新包，保留原来的应用数据。
+
+## freegg 余额
+
+在「查看额度」里点 freegg 右侧的刷新图标即可重新读取余额。若提示需要登录，点站名在拾签里登录，然后点「刷新额度」。1.3.2 兼容仪表盘中「剩余额度」旁边显示账户状态的布局，读取下一行金额。金额仍在加载或多个读数不一致时，保留上次读数和时间，不使用旁边的消耗金额。
 
 ## AgentRouter 地址、查额与重登
 
@@ -80,12 +84,12 @@ node --test tests/checkin.spec.cjs tests/dashboard.spec.cjs tests/direct.spec.cj
 
 在 Android 14 隔离模拟器中，将 1.3.0 的 AgentRouter 地址改为 `https://ps.air-outer.com` 后，复现了额度列表和重登设置缺失。直接覆盖安装 1.3.1 后，原地址保留，额度列表恢复为七站，首页显示「自动重登设置」和「查本站额度」。此前也验证过从 1.2.0 升级到 1.3.0 时手动添加的 ChatflowsAI 保留原名且没有重复添加。
 
-1.3.1 通过 54 组浏览器离线测试和 38 项 Android 离线检查，覆盖两种 AgentRouter 地址、登录资料按地址隔离、每日尝试次数、模拟签到和余额读取等。未用真实账号登录或领取，实际发放、网页余额和手机兼容性仍待确认。
+1.3.2 通过 57 组浏览器离线测试，新增 freegg 状态标签、零余额、小数、加载中和读数冲突等场景。1.3.1 通过 38 项 Android 离线检查，覆盖两种 AgentRouter 地址、登录资料按地址隔离、每日尝试次数、模拟签到和余额读取等。未用真实账号登录或领取，实际发放、网页余额和手机兼容性仍待确认。
 
 开发时可执行下列命令生成独立测试包，在全新的 Android 14 模拟器上验证。此包的签名、包名与正式安装包分开，每轮生成新的测试签名。
 
 ~~~powershell
 .\tests\android\Build-Offline.ps1
-# 将构建输出目录下的 dist/Shiqian-1.3.1.apk 安装到临时模拟器后执行
+# 将构建输出目录下的 dist/Shiqian-1.3.2.apk 安装到临时模拟器后执行
 adb -e shell am instrument -w cn.shijian.shiqian.offline/cn.shijian.shiqian.OfflineChecks
 ~~~
