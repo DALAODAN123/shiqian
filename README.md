@@ -1,6 +1,6 @@
 # 拾签 1.3.2
 
-安卓安装包在 [Releases · v1.3.2](https://github.com/WCX0221/shiqian/releases/tag/v1.3.2)（[Shiqian-1.3.2.apk](https://github.com/WCX0221/shiqian/releases/download/v1.3.2/Shiqian-1.3.2.apk)），可从 v1.3.1 覆盖升级。应用标识为 cn.shijian.shiqian，最低 Android 7.0，使用手机的 Android System WebView，仅申请联网权限。升级时直接安装新包，保留原来的应用数据。
+安卓安装包在 [Releases · v1.3.2](https://github.com/DALAODAN123/shiqian/releases/tag/v1.3.2)（[Shiqian-1.3.2.apk](https://github.com/DALAODAN123/shiqian/releases/download/v1.3.2/Shiqian-1.3.2.apk)），可从 v1.3.1 覆盖升级。应用标识为 cn.shijian.shiqian，最低 Android 7.0，使用手机的 Android System WebView，仅申请联网权限。升级时直接安装新包，保留原来的应用数据。
 
 ## freegg 余额
 
@@ -23,7 +23,7 @@
 - 刷新额度不会主动提交签到、自动重登或改动签到进度。访问 freegg 仪表盘可能触发站点自己的访问奖励。AgentRouter 显示的是拾签内网页登录的账号，可能与自动重登账号不同。若提示需登录，点站名完成登录后再点「刷新额度」。
 - 余额和时间保存在手机上。网络异常时仍可在额度页查看上次数据，登录过期后清除该站的旧金额。签到成功后会尝试读取最新余额，余额查询失败不影响已确认的签到。
 
-1.3.0 版界面示例（模拟数据）　[额度页](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-balance.png) · [首页](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-home.png) · [签到结果](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-result.png)
+1.3.0 版界面示例（模拟数据）　[额度页](https://github.com/DALAODAN123/shiqian/releases/download/v1.3.0/shiqian-1.3.0-balance.png) · [首页](https://github.com/DALAODAN123/shiqian/releases/download/v1.3.0/shiqian-1.3.0-home.png) · [签到结果](https://github.com/DALAODAN123/shiqian/releases/download/v1.3.0/shiqian-1.3.0-result.png)
 
 ## 第一次使用
 
