@@ -10,7 +10,7 @@
 - 刷新额度不会主动提交签到、自动重登或改动签到进度。访问 freegg 仪表盘可能触发站点自己的访问奖励。AgentRouter 显示的是拾签内网页登录的账号，可能与自动重登账号不同。若提示需登录，点站名完成登录后再点「刷新额度」。
 - 余额和时间保存在手机上。网络异常时仍可在额度页查看上次数据，登录过期后清除该站的旧金额。签到成功后会尝试读取最新余额，余额查询失败不影响已确认的签到。
 
-[额度页示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/拾签-1.3.0-额度示例.png) · [首页示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/拾签-1.3.0-首页示例.png) · [签到结果示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/拾签-1.3.0-签到结果示例.png)（均使用模拟数据）
+[额度页示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-balance.png) · [首页示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-home.png) · [签到结果示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-result.png)（均使用模拟数据）
 
 ## 第一次使用
 
