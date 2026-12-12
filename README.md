@@ -1,6 +1,15 @@
-# 拾签 1.3.0
+# 拾签 1.3.1
 
-安卓安装包在 [Releases · v1.3.0](https://github.com/WCX0221/shiqian/releases/tag/v1.3.0)（[Shiqian-1.3.0.apk](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/Shiqian-1.3.0.apk)），支持从 1.2.0 覆盖升级。应用标识为 cn.shijian.shiqian，最低 Android 7.0，使用手机的 Android System WebView，仅申请联网权限。升级时直接安装新包，保留原来的应用数据。
+安卓安装包在 [Releases · v1.3.1](https://github.com/WCX0221/shiqian/releases/tag/v1.3.1)（[Shiqian-1.3.1.apk](https://github.com/WCX0221/shiqian/releases/download/v1.3.1/Shiqian-1.3.1.apk)），可从 v1.3.0 覆盖升级。应用标识为 cn.shijian.shiqian，最低 Android 7.0，使用手机的 Android System WebView，仅申请联网权限。升级时直接安装新包，保留原来的应用数据。
+
+## AgentRouter 地址、查额与重登
+
+1.3.0 只识别完整的默认登录网址，手动填写首页或备用地址会导致额度列表缺项。1.3.1 按 HTTPS 域名识别 agentrouter.org 和 ps.air-outer.com。已添加的首页、控制台地址和旧按钮文字均可继续保留。
+
+- 首页的 AgentRouter 站点下方有「自动重登设置」和「查本站额度」。也可在「查看额度」里点该站「重登设置」。
+- 「查本站额度」打开当前域名的网页账户。首次需要在拾签里完成网页登录，再点「刷新额度」。单独查额不会使用自动重登的密码。
+- 要切换域名，点站点右侧「⋯」→「选择 AgentRouter 地址」。若已删除站点，可从「查看额度」→「添加 AgentRouter」恢复。
+- 两个入口各自读取网页余额。只能为一个域名开启自动重登，切换地址不会迁移密码或余额。请先确认信任设置窗口中显示的域名，再输入对应账号。页面外观相同不代表能验证两个地址由同一方运营。
 
 ## ChatflowsAI 与剩余额度
 
@@ -10,11 +19,11 @@
 - 刷新额度不会主动提交签到、自动重登或改动签到进度。访问 freegg 仪表盘可能触发站点自己的访问奖励。AgentRouter 显示的是拾签内网页登录的账号，可能与自动重登账号不同。若提示需登录，点站名完成登录后再点「刷新额度」。
 - 余额和时间保存在手机上。网络异常时仍可在额度页查看上次数据，登录过期后清除该站的旧金额。签到成功后会尝试读取最新余额，余额查询失败不影响已确认的签到。
 
-[额度页示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-balance.png) · [首页示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-home.png) · [签到结果示例](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-result.png)（均使用模拟数据）
+1.3.0 版界面示例（模拟数据）　[额度页](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-balance.png) · [首页](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-home.png) · [签到结果](https://github.com/WCX0221/shiqian/releases/download/v1.3.0/shiqian-1.3.0-result.png)
 
 ## 第一次使用
 
-1. 若要启用 AgentRouter 的邮箱或用户名重登，点该站右侧「⋯」→「开启自动重登」，只在手机的原生设置窗口中输入自己的账号和密码，点「保存并开启」。不启用时仍可在站点内手动重登。
+1. 若要启用 AgentRouter 的邮箱或用户名重登，点该站下方「自动重登设置」，只在手机的原生设置窗口中输入自己的账号和密码，点「保存并开启」。不启用时仍可在站点内手动重登。
 2. 点「一键签到」并保持拾签在前台。最多同时检查三个站点。首次使用时，其他六站需要在拾签内登录。未登录、需验证或超时的站点会留在「签到结果」里，其余站点继续处理。可以单点一个站，或选「依次处理登录与验证」。关掉清单后可以从首页「查看结果」重新进入。
 3. 在站点原页完成登录或验证，返回签到页后拾签会继续。若站点跳到其他页面，点「回签到页」。「跳过」进入下一站，「停止」结束本轮处理。提交后才出现验证时，拾签会提示核对结果，当天再次批量运行会跳过尚待确认的提交。
 4. 打开「每日首开签到」后，从次日开始，每天第一次打开或切回应用时检查已登录的站点和已启用自动重登的 AgentRouter。跨日按北京时间计算。应用关闭时不会启动后台任务。
@@ -37,9 +46,9 @@
 
 自动重登只对内置的 AgentRouter 登录页开放，默认关闭。仅在你自己控制的手机上开启。该功能使用 [Android Keystore](https://developer.android.com/privacy-and-security/keystore) 的密钥和 AES-GCM 加密保存一个账号的登录资料。开启后，使用这台已解锁手机的人可以在拾签里触发登录，无需每次确认。密码不会进入首页、网页脚本或签到历史。
 
-每次登录前先检查站点是否要求验证。每天最多向 agentrouter.org 提交一次登录，关闭或更换账号也保留当天的尝试限制。站点拒绝登录时暂停，直到你更新设置。验证码、二次验证和第三方登录需要本人处理。自动重登独立于站点浏览窗口，不会替换浏览窗口当前登录的账号。
+每次登录前先检查站点是否要求验证。两个地址合计每天最多提交一次自动登录，关闭、更换账号或更换域名都保留当天的尝试限制。站点拒绝登录时暂停，直到你更新设置。验证码、二次验证和第三方登录需要本人处理。自动重登独立于站点浏览窗口，不会替换浏览窗口当前登录的账号。
 
-点 AgentRouter 右侧「⋯」→「管理自动重登」→「关闭并删除」可移除已保存的资料。移除该站、更改登录地址或指定自定义按钮也会删除本机重登资料。其他六站由站点自己维护登录状态，过期后在结果清单中处理。
+点已开启的 AgentRouter 站点下方「自动重登设置」→「关闭并删除」可移除已保存的资料。移除该站或切换域名也会删除本机重登资料。其他六站由站点自己维护登录状态，过期后在结果清单中处理。
 
 ## 参考应用和本版实现
 
@@ -69,12 +78,14 @@ node --test tests/checkin.spec.cjs tests/dashboard.spec.cjs tests/direct.spec.cj
 
 测试依赖 Node.js、Playwright 和 Chrome。升级时请保留本机 .local/signing 文件夹，后续版本需要用相同签名覆盖安装。仅将 dist 中的 APK 传到手机。
 
-已在 Android 14 隔离模拟器验证 1.2.0 手动添加 ChatflowsAI 后覆盖升级到 1.3.0，保留原名且没有重复添加。48 组浏览器离线测试覆盖五站模拟签到、午间重置、额度刷新与遮挡、网页回退、并发、限流和取消。独立的无联网权限测试应用通过 30 项 Android 检查，含加密、登录回执、只读额度和内嵌面板签到后更新余额。未用真实账号登录或领取，实际发放、网页余额和手机兼容性仍待确认。
+在 Android 14 隔离模拟器中，将 1.3.0 的 AgentRouter 地址改为 `https://ps.air-outer.com` 后，复现了额度列表和重登设置缺失。直接覆盖安装 1.3.1 后，原地址保留，额度列表恢复为七站，首页显示「自动重登设置」和「查本站额度」。此前也验证过从 1.2.0 升级到 1.3.0 时手动添加的 ChatflowsAI 保留原名且没有重复添加。
+
+1.3.1 通过 54 组浏览器离线测试和 38 项 Android 离线检查，覆盖两种 AgentRouter 地址、登录资料按地址隔离、每日尝试次数、模拟签到和余额读取等。未用真实账号登录或领取，实际发放、网页余额和手机兼容性仍待确认。
 
 开发时可执行下列命令生成独立测试包，在全新的 Android 14 模拟器上验证。此包的签名、包名与正式安装包分开，每轮生成新的测试签名。
 
 ~~~powershell
 .\tests\android\Build-Offline.ps1
-# 将构建输出目录下的 dist/Shiqian-1.3.0.apk 安装到临时模拟器后执行
+# 将构建输出目录下的 dist/Shiqian-1.3.1.apk 安装到临时模拟器后执行
 adb -e shell am instrument -w cn.shijian.shiqian.offline/cn.shijian.shiqian.OfflineChecks
 ~~~

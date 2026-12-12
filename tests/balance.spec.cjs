@@ -127,7 +127,7 @@ test('OpenMinds 分开每日、永久余额，忽略待领取奖励', async () =
   assert.deepEqual(await log(),[[['GET','status']],0]);
 });
 test('freegg 和 AgentRouter 只读余额标签旁的金额，不把别的金额计入', async () => {
-  for (const [url,label] of [[free,'Credit remaining'],[agent,'当前余额']]) {
+  for (const [url,label] of [[free,'Credit remaining'],[agent,'当前余额'],['https://ps.air-outer.com/console/topup','当前余额']]) {
     await fixture(url);
     await page.evaluate(text => {
       document.body.innerHTML='<div>今日消耗</div><div>$560</div><div><span>'+text+'</span><div>$1,234.50</div></div>';
@@ -137,6 +137,19 @@ test('freegg 和 AgentRouter 只读余额标签旁的金额，不把别的金额
     assert.equal(await read(url),'login');
     assert.deepEqual(await log(),[[],0]);
   }
+});
+test('备用域名控制台重定向可读，换域和登录页不会沿用旧余额', async () => {
+  const url = 'https://ps.air-outer.com/console/topup';
+  await fixture(url);
+  await page.evaluate(() => {
+    history.replaceState(null,'','/console');
+    document.body.innerHTML='<span>当前余额</span><div>$0.00</div>';
+  });
+  assert.deepEqual(await read(url),{total:0,unit:'$'});
+  assert.equal(await read(agent),'login');
+  await page.evaluate(()=>document.body.insertAdjacentHTML('afterbegin','<button>使用 邮箱或用户名 登录</button>'));
+  assert.equal(await read(url),'login');
+  assert.deepEqual(await log(),[[],0]);
 });
 test('余额端拒绝不受支持的地址、过期登录和不明确数字', async () => {
   await fixture(tests[0],[{error:{status:401}}]);

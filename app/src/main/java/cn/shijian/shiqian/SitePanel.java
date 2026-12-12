@@ -54,7 +54,7 @@ final class SitePanel extends LinearLayout {
         target = url;
         origin = Uri.parse(target);
         balanceOnly = "balance".equals(mode) || "balanceView".equals(mode);
-        relogin = !balanceOnly && "agentrouter.org".equalsIgnoreCase(origin.getHost());
+        relogin = !balanceOnly && AgentAccount.isPage(target);
         silent = "batch".equals(mode) || "auto".equals(mode) || "balance".equals(mode);
         visible = !silent;
         batch = silent || "assist".equals(mode);
@@ -205,7 +205,7 @@ final class SitePanel extends LinearLayout {
         if (relogin) {
             new AlertDialog.Builder(activity)
                     .setTitle("确认已重新登录 AgentRouter？")
-                    .setMessage("确认后，拾签会记录今天已完成重登。")
+                    .setMessage("确认已在 " + origin.getHost() + " 重新登录后，拾签会记录今天已完成重登。")
                     .setNegativeButton("返回站点", null)
                     .setPositiveButton("确认已重登", (dialog, which) -> activity.finishSite(this, "relogin"))
                     .show();

@@ -49,6 +49,125 @@ const calls = page => page.evaluate(() => window.requests);
 const midnight = page => page.clock.setFixedTime(new Date('2026-12-12T16:01:00Z'));
 const foreground = page => page.evaluate(() => window.onForeground());
 
+const alternate = 'https://ps.air-outer.com/login';
+const original = 'https://agentrouter.org/login';
+
+test('手填两个域名的首页、控制台和旧按钮文字都能查额并看到重登设置', async t => {
+  const page = await dashboard(t);
+  for (const address of ['https://agentrouter.org/', 'https://agentrouter.org/login/', 'https://ps.air-outer.com/',
+    'https://ps.air-outer.com/console', 'https://ps.air-outer.com/console/topup', alternate]) {
+    await page.evaluate(url => {
+      Object.assign(data.sites[5], { url, name: '我的 AR', label: '登录' });
+      persist();
+    }, address);
+    await page.reload();
+    const login = new URL(address).origin + '/login';
+    assert.equal(await page.locator('#rows .agent-setup').count(), 1);
+    await page.evaluate(() => {
+      window.Shiqian.configureAgent = page => { window.destination = page; };
+    });
+    await page.click('#rows .agent-setup');
+    assert.equal(await page.evaluate(() => window.destination), login);
+    await page.click('#balances');
+    const item = page.locator('.balance-item').filter({hasText: '我的 AR'});
+    assert.equal(await item.count(), 1);
+    assert.match(await item.textContent(), /重登设置/);
+    await item.locator('.balance-refresh').click();
+    const task = (await calls(page))[0];
+    assert.equal(task.url, login);
+    assert.equal(task.mode, 'balance');
+    assert.equal(task.autoLogin, false);
+    assert.equal(task.checkOnly, true);
+    assert.equal(task.label, '');
+    await page.evaluate(() => window.siteResult(window.pending.shift(), 'balance', '', { total: 81.5, unit: '$' }));
+    assert.equal(await item.locator('.balance-value').textContent(), '$81.50');
+    assert.equal(await page.evaluate(() => data.sites[5].url), address);
+    await page.click('#close');
+  }
+});
+
+test('两个地址同时存在时只对已选择的域名重登，另一地址可独立查询', async t => {
+  const page = await dashboard(t);
+  await enableAgent(page);
+  await page.evaluate(() => {
+    data.sites.push(newSite({ name: '备用 AR', url: 'https://ps.air-outer.com/' }));
+    persist();
+    render();
+  });
+  assert.equal(await page.locator('.agent-item').count(), 2);
+  assert.deepEqual(await page.evaluate(() => data.sites.filter(canRelogin).map(s => s.url)), [original]);
+  await page.locator('.agent-setup').last().click();
+  assert.equal(await page.evaluate(() => window.boundUrl), alternate);
+  await page.click('#batch');
+  for (let i=0; i<6; ++i) await reply(page, 'done');
+  const tasks = await calls(page);
+  assert.deepEqual(tasks.filter(s => s.autoLogin).map(s => s.url), [alternate]);
+  assert.equal(tasks.some(s=>s.url===original), false);
+  await reply(page, 'done');
+  await page.click('#close');
+  await page.click('#balances');
+  assert.equal(await page.locator('.balance-setup').count(), 2);
+});
+
+test('切换地址清除旧登录资料和旧余额，保留记录，备用地址需另行开启', async t => {
+  const page = await dashboard(t);
+  await enableAgent(page);
+  await page.evaluate(() => {
+    record(data.sites[5], 'done', 'agent');
+    saveBalance(data.sites[5], {total:18,unit:'$'}, 'balance');
+    render();
+  });
+  await page.click('[aria-label="管理AgentRouter"]');
+  await page.getByText('选择 AgentRouter 地址', {exact:true}).click();
+  await page.getByText('ps.air-outer.com', {exact:true}).click();
+  assert.match(await page.textContent('#body'), /自动重登设置将被删除/);
+  await page.getByText('确认切换', {exact:true}).click();
+  assert.equal(await page.evaluate(() => window.enrollment), 'off');
+  assert.equal(await page.evaluate(() => data.sites[5].url),alternate);
+  assert.equal(await page.locator('.agent-item .quota-caption').count(),0);
+  assert.equal(await page.textContent('#count'),'1');
+  assert.equal(await page.evaluate(() => data.history[0].url),original);
+  await page.click('.agent-quota');
+  assert.deepEqual((await calls(page)).map(t => [t.mode,t.url,t.autoLogin]),[['balanceView',alternate,false]]);
+});
+
+test('已移除的站点可在额度页恢复，仿冒域名、其他端口和 HTTP 不出现原生设置', async t => {
+  const page = await dashboard(t);
+  await page.evaluate(() => {
+    data.sites = ['https://ps.air-outer.com.example.org/', 'https://agentrouter.org:4433/', 'http://ps.air-outer.com/',
+      'https://agentrouter.org@example.test/'].map((url, i) => newSite({name:'Test'+i,url}));
+    render();
+  });
+  assert.equal(await page.locator('.agent-setup').count(),0);
+  await page.click('#balances');
+  assert.equal(await page.locator('.balance-item').count(),0);
+  await page.getByText('添加 AgentRouter', {exact:true}).click();
+  await page.locator('#body').getByText('ps.air-outer.com', {exact:true}).click();
+  assert.equal(await page.locator('.agent-setup').count(),1);
+  assert.equal(await page.evaluate(()=>data.sites.at(-1).url),alternate);
+});
+
+test('备用地址首页和额度页可以直接设置，窄屏不溢出', async t => {
+  const page = await dashboard(t);
+  await page.evaluate(url => {
+    data.sites[5].url=url;
+    data.sites.forEach((site,i)=>{
+      if (i!==5) site.joined=true;
+      saveBalance(site,{total:[351.5,14,1200,180,19,88.63,253][i],unit:'$'},'balance');
+    });
+    render();
+  }, alternate);
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:820});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+    if (process.env.SHIQIAN_PREVIEW) await page.screenshot({ path:path.join(process.env.SHIQIAN_PREVIEW,'agent-'+width+'.png'),fullPage:true });
+    await page.click('#balances');
+    assert.equal(await page.evaluate(()=>document.querySelector('#body').scrollWidth <= document.querySelector('#body').clientWidth),true);
+    if (process.env.SHIQIAN_PREVIEW) await page.screenshot({path:path.join(process.env.SHIQIAN_PREVIEW,'quota-'+width+'.png')});
+    await page.click('#close');
+  }
+});
+
 test('升级时复用手动添加并带句号的 ChatflowsAI，保留名称和记录，主动移除后不再自动添加', async t => {
   const page = await dashboard(t);
   await page.evaluate(() => {
@@ -182,8 +301,13 @@ async function enableAgent(page) {
   await page.evaluate(() => {
     window.enrollment = 'off';
     window.Shiqian.agentState = () => window.enrollment;
-    window.Shiqian.configureAgent = () => { window.enrollment = 'ready'; window.accountChanged(); };
-    window.Shiqian.forgetAgent = () => { window.enrollment = 'off'; return true; };
+    window.Shiqian.agentPage = () => window.boundUrl;
+    window.Shiqian.configureAgent = url => { window.boundUrl = url; window.enrollment = 'ready'; window.accountChanged(url); };
+    window.Shiqian.forgetAgent = url => {
+      if (window.boundUrl !== url) return false;
+      window.enrollment = 'off';
+      return true;
+    };
   });
   await page.click('[aria-label="管理AgentRouter"]');
   await page.getByText('开启自动重登', { exact: true }).click();

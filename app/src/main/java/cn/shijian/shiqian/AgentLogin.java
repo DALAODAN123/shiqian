@@ -16,15 +16,19 @@ import javax.net.ssl.HttpsURLConnection;
 final class AgentLogin implements Runnable {
     final int id;
     private final AgentAccount account;
+    private final String page;
+    private final String origin;
     private final MainActivity owner;
     private volatile boolean cancelled;
     private volatile boolean paused;
     private volatile HttpsURLConnection pending;
 
-    AgentLogin(int id, MainActivity owner, AgentAccount account) {
+    AgentLogin(int id, MainActivity owner, AgentAccount account, String page) {
         this.id = id;
         this.owner = owner;
         this.account = account;
+        this.page = page;
+        this.origin = AgentAccount.originFor(page);
     }
 
     @Override public void run() {
@@ -43,20 +47,20 @@ final class AgentLogin implements Runnable {
     private String attempt() {
         boolean submitted = false;
         try {
-            if (!"ready".equals(account.state())) return "needsRelogin";
+            if (!account.eligible(page)) return "needsRelogin";
             JSONObject info = request(null);
             String gate = preflight(info);
             if (gate != null) return gate;
             if (cancelled || paused) return "needsRelogin";
             byte[] body;
             try {
-                body = account.loginBody();
+                body = account.loginBody(page);
             } catch (Exception unavailable) {
                 account.block();
                 return "accountError";
             }
             try {
-                if (cancelled || paused || !account.reserve()) return "needsRelogin";
+                if (cancelled || paused || !account.reserve(page)) return "needsRelogin";
                 submitted = true;
                 String result = outcome(request(body));
                 if ("accountError".equals(result)) account.block();
@@ -105,8 +109,7 @@ final class AgentLogin implements Runnable {
     }
 
     private JSONObject request(byte[] body) throws Exception {
-        URL url = new URL(body == null ? "https://agentrouter.org/api/status"
-                : "https://agentrouter.org/api/user/login");
+        URL url = new URL(origin + (body == null ? "/api/status" : "/api/user/login"));
         HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
         pending = conn;
         try {

@@ -8,7 +8,8 @@
     'https://ai.chatflowsai.com/custom/daily-checkin': 'flow',
     'https://openminds.one/custom/claim': 'minds',
     'https://freegg.app/dashboard/': 'free',
-    'https://agentrouter.org/console/topup': 'agent'
+    'https://agentrouter.org/console/topup': 'agent',
+    'https://ps.air-outer.com/console/topup': 'agent'
   };
   const kind = routes[targetUrl];
   if (!kind || !document.body) return 'wait';
@@ -24,13 +25,15 @@
     if (has('input[autocomplete="one-time-code"], iframe[title*="captcha" i], iframe[src*="challenges.cloudflare.com"]') ||
         /^just a moment/i.test(doc.title) || /^(?:请完成人机验证|请完成安全验证|请输入验证码|verify you are human)/im.test(text)) return 'verify';
     if (has('input[type="password"]') || /\/(?:login|signin|sign-in)\/?$/.test(doc.location.pathname) ||
+        (kind === 'agent' && /(?:使用\s*邮箱或用户名\s*登录|请输入您的用户名或邮箱地址|sign in with (?:email|username))/i.test(text)) ||
         /^(?:请先登录|登录已过期|请重新登录|session has expired)/im.test(text)) return 'login';
     return '';
   }
   const blocked = gate(document);
   if (blocked) return blocked;
   const path = value => value.pathname.replace(/\/$/, '');
-  if (path(location) !== path(target) && !(kind === 'free' && path(location) === '/dashboard/overview')) return 'wait';
+  if (path(location) !== path(target) && !(kind === 'free' && path(location) === '/dashboard/overview') &&
+      !(kind === 'agent' && path(location) === '/console')) return 'wait';
   function number(x) {
     if (typeof x === 'string' && /^-?\d+(?:\.\d+)?$/.test(x.trim())) x = Number(x);
     return typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 1e12 ? x : null;
@@ -48,7 +51,7 @@
   // treat a cost, today's reward, or a number in the transaction table as credit.
   function cardBalance() {
     const labels = kind === 'free' ? /^(剩余额度|credit remaining)$/i :
-      /^(当前余额|账户余额|余额|current balance|account balance|remaining quota)$/i;
+      /^(当前余额|账户余额|余额|剩余额度|current balance|account balance|remaining quota|available balance|balance)$/i;
     const matches = [];
     for (const el of document.querySelectorAll('span,div,p,dt,h2,h3,h4,h5,small,strong')) {
       if (el.childElementCount > 3 || !visible(el) || !labels.test(el.innerText.trim()) ||

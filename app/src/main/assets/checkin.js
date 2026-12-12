@@ -29,7 +29,7 @@
       /^(?:请先登录|登录后(?:才能|方可)?签到|登录已失效|请重新登录|please (?:log|sign) in to check in)/im.test(document.body.innerText)) return 'login';
 
   const path = url => url.pathname.replace(/\/$/, '');
-  if (target.hostname === 'agentrouter.org') return 'wait';
+  if (['agentrouter.org', 'ps.air-outer.com'].includes(target.hostname)) return 'wait';
   if (target.hostname === 'freegg.app' && path(target) === '/dashboard') {
     if (!['/dashboard', '/dashboard/overview'].includes(path(location))) return 'wait';
     const headings = text(document.body).split('\n').map(s => s.trim().toLowerCase());

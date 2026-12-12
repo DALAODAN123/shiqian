@@ -68,6 +68,12 @@ function paintIcon(canvas) {
       ctx.lineWidth = 2.7;
       stroke('M3 17H9Q12 17 12 14V9Q12 6 15 6H21M17 2L21 6L17 10M7 13L3 17L7 21');
       break;
+    case 'settings':
+      stroke('M3 6H8M12 6H21M3 12H13M17 12H21M3 18H6M10 18H21');
+      [ [10,6], [15,12], [8,18] ].forEach(([x,y]) => {
+        ctx.beginPath(); ctx.arc(x,y,2.1,0,Math.PI*2); ctx.stroke();
+      });
+      break;
     case 'history': stroke('M3 5V10H8M3.3 9.5A9 9 0 1 1 4.5 17M12 7V12L15.5 14'); break;
     case 'sun':
       stroke('M12 7A5 5 0 1 0 12.01 7M12 1.5V4M12 20V22.5M1.5 12H4M20 12H22.5M4.5 4.5L6.4 6.4M17.6 17.6L19.5 19.5M4.5 19.5L6.4 17.6M17.6 6.4L19.5 4.5');

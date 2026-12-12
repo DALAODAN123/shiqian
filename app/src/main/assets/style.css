@@ -95,6 +95,17 @@ h2 { font-size: 18px; letter-spacing: .2px; }
 .badge.signed { color: #517768; background: #f2f6f1; }
 .badge.warn { color: #a2571c; background: #fef1df; }
 .badge.active { background: var(--green); color: white; }
+.agent-item { flex-wrap: wrap; }
+.agent-tools { display: flex; align-items: center; gap: 8px; width: 100%; margin: -4px 8px 13px 56px; }
+.agent-tools button, .balance-setup {
+  display: flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
+  color: var(--green); background: var(--mint); border-radius: 10px; padding: 0 9px;
+  font-size: 12px; min-height: 34px; font-weight: 600;
+}
+.agent-tools .agent-quota { background: #f4f5f3; color: #425a51; }
+.agent-tools canvas[data-icon] { width: 16px; height: 16px; }
+.agent-state { color: var(--green); font-size: 11px; white-space: nowrap; }
+.balance-setup { margin-left: 2px; min-height: 32px; padding: 0 7px; }
 .more, #close { display: grid; place-items: center; width: 36px; height: 48px; color: var(--dim); }
 .setting { margin-top: 14px; min-height: 78px; padding: 15px 16px; cursor: pointer; }
 .setting-icon { margin-right: 12px; border-radius: 14px; width: 44px; height: 44px; color: #218574; background: #e5f4ed; }
@@ -163,6 +174,10 @@ input:focus { outline: 2px solid #40826f; outline-offset: -2px; }
 .history-line span.good { color: var(--green); }
 .history-date { color: var(--dim); margin: 14px 0 2px; font-size: 13px; }
 @media (max-width: 365px) {
+  .agent-tools { margin-left: 0; margin-right: 5px; justify-content: center; gap: 6px; }
+  .agent-tools button { font-size: 12px; padding: 0 7px; }
+  .balance-item:has(.balance-setup) .balance-line { flex-wrap: wrap; gap: 1px 4px; }
+  .balance-setup { padding: 0 5px; font-size: 11px; }
   .site-tools { gap: 10px; }
   .site-tools button { font-size: 13px; }
   .site-tools canvas { width: 16px; }

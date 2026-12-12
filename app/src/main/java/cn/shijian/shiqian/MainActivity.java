@@ -138,14 +138,19 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String agentState() {
             return account.state();
         }
-        @JavascriptInterface public void configureAgent() {
+        @JavascriptInterface public String agentPage() {
+            return account.boundPage();
+        }
+        @JavascriptInterface public void configureAgent(String page) {
+            if (!AgentAccount.isPage(page)) return;
             runOnUiThread(() -> {
                 if (!active || isFinishing() || isDestroyed() || login != null || sites.size() > 0) return;
-                account.settings(MainActivity.this, () -> home.evaluateJavascript("window.accountChanged()", null));
+                account.settings(MainActivity.this, page, () -> home.evaluateJavascript(
+                        "window.accountChanged(" + JSONObject.quote(page) + ")", null));
             });
         }
-        @JavascriptInterface public boolean forgetAgent() {
-            return account.forget();
+        @JavascriptInterface public boolean forgetAgent(String page) {
+            return account.forget(page);
         }
         @JavascriptInterface public void start(String payload) {
             runOnUiThread(() -> open(payload));
@@ -190,18 +195,17 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (data.optBoolean("autoLogin")) {
-                if (!active || login != null || !AgentAccount.PAGE.equals(url) || !label.isEmpty() ||
-                        data.optBoolean("checkOnly") || !("batch".equals(mode) || "auto".equals(mode)) ||
-                        !"ready".equals(account.state())) {
+                if (!active || login != null || !account.eligible(url) || !label.isEmpty() ||
+                        data.optBoolean("checkOnly") || !("batch".equals(mode) || "auto".equals(mode))) {
                     report(id, "needsRelogin");
                     return;
                 }
-                login = new AgentLogin(id, this, account);
+                login = new AgentLogin(id, this, account, url);
                 home.postDelayed(loginTimeout, 21000);
                 new Thread(login, "agent-daily-login").start();
                 return;
             }
-            if (balance && AgentAccount.PAGE.equals(url)) url = "https://agentrouter.org/console/topup";
+            if (balance && AgentAccount.isPage(url)) url = AgentAccount.originFor(url) + "/console/topup";
             SitePanel panel = new SitePanel(this, id, checkFunction, url, label, data.optString("name"), mode);
             sites.put(id, panel);
             root.addView(panel, panel.isShownToUser() ? root.getChildCount() : 0);
@@ -222,6 +226,7 @@ public final class MainActivity extends Activity {
             case "https://ai.chatflowsai.com/custom/daily-checkin":
             case "https://freegg.app/dashboard/":
             case AgentAccount.PAGE:
+            case AgentAccount.ALT_PAGE:
                 return true;
             default:
                 return false;

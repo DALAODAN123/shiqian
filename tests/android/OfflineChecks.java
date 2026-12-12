@@ -76,7 +76,7 @@ public final class OfflineChecks extends Instrumentation {
         String generated = UUID.randomUUID().toString();
         String user = "offline@example.invalid";
         runOnMainSync(() -> {
-            AlertDialog dialog = account.settings(activity, () -> home.evaluateJavascript("window.accountChanged()", null));
+            AlertDialog dialog = account.settings(activity, AgentAccount.PAGE, () -> home.evaluateJavascript("window.accountChanged()", null));
             List<EditText> fields = new ArrayList<>();
             edits(dialog.getWindow().getDecorView(), fields);
             fields.get(0).setText(user);
@@ -87,18 +87,36 @@ public final class OfflineChecks extends Instrumentation {
         await("window.Shiqian.agentState()==='ready' && canRelogin(data.sites[5])", "agent bridge");
         String saved = ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).getAll().toString();
         check(!saved.contains(user) && !saved.contains(generated), "ciphertext only");
-        JSONObject test = new JSONObject(new String(new AgentAccount(ctx).loginBody(), StandardCharsets.UTF_8));
+        // A pre-1.3.1 encrypted account had no stored page. Only the original can use it.
+        ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).edit().remove("bound_page").commit();
+        JSONObject test = new JSONObject(new String(new AgentAccount(ctx).loginBody(AgentAccount.PAGE), StandardCharsets.UTF_8));
         check(user.equals(test.getString("username")) && generated.equals(test.getString("password")), "Keystore round trip");
-        check(account.reserve() && !new AgentAccount(ctx).reserve(), "daily limit");
+        check(!account.eligible(AgentAccount.ALT_PAGE) && !account.reserve(AgentAccount.ALT_PAGE), "no mirror reuse");
+        check(!account.forget(AgentAccount.ALT_PAGE), "removing alternate preserves original");
+        check(!AgentAccount.isPage("https://ps.air-outer.com.example.org/login"), "reject lookalike");
+        check(!AgentAccount.isPage("https://ps.air-outer.com:7443/login"), "reject nonstandard port");
+        check(account.reserve(AgentAccount.PAGE) && !new AgentAccount(ctx).reserve(AgentAccount.PAGE), "daily limit");
         account.block();
         check("blocked".equals(account.state()), "failed login locked");
-        runOnMainSync(() -> account.settings(activity, () -> home.evaluateJavascript("window.accountChanged()", null))
+        runOnMainSync(() -> account.settings(activity, AgentAccount.PAGE, () -> home.evaluateJavascript("window.accountChanged()", null))
                 .getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
         await("window.Shiqian.agentState()==='off' && !canRelogin(data.sites[5])", "remove settings");
         check(!ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).contains("payload"), "removed payload");
         java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         check(!store.containsAlias("cn.shijian.shiqian.agent.login.v1"), "removed key");
+        runOnMainSync(() -> {
+            AlertDialog dialog = account.settings(activity, AgentAccount.ALT_PAGE, () -> {});
+            List<EditText> fields = new ArrayList<>();
+            edits(dialog.getWindow().getDecorView(), fields);
+            fields.get(0).setText("alternate@example.invalid");
+            fields.get(1).setText(UUID.randomUUID().toString());
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        check(AgentAccount.ALT_PAGE.equals(account.boundPage()), "alternate domain opt in");
+        check("used".equals(account.state()) && !account.reserve(AgentAccount.ALT_PAGE), "daily limit after change");
+        check(MainActivity.supportsBalance(AgentAccount.ALT_PAGE), "alternate quota path");
+        check(account.forget(AgentAccount.ALT_PAGE), "forget alternate");
     }
     private void testResults() throws Exception {
         JSONObject info = new JSONObject().put("success", true);

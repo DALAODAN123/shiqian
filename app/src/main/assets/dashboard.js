@@ -1,6 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
+const agentPages = ['https://agentrouter.org/login', 'https://ps.air-outer.com/login'];
 const flowPreset = { name: 'ChatflowsAI', url: 'https://ai.chatflowsai.com/custom/daily-checkin' };
 const presets = [
   { name: '星驰公益', url: 'https://xingchiapi.com/dashboard' },
@@ -8,12 +9,12 @@ const presets = [
   { name: 'OmniAI', url: 'https://sub.omniai.cc/custom/daily-checkin' },
   { name: 'OpenMinds', url: 'https://openminds.one/custom/claim' },
   { name: 'freegg', url: 'https://freegg.app/dashboard/' },
-  { name: 'AgentRouter', url: 'https://agentrouter.org/login' },
+  { name: 'AgentRouter', url: agentPages[0] },
   flowPreset
 ];
 const siteIcons = {
   'xingchiapi.com': 'star', 'apikey.casa': 'fish', 'sub.omniai.cc': 'infinity',
-  'openminds.one': 'planet', 'freegg.app': 'leaf', 'agentrouter.org': 'route',
+  'openminds.one': 'planet', 'freegg.app': 'leaf', 'agentrouter.org': 'route', 'ps.air-outer.com': 'route',
   'ai.chatflowsai.com': 'flow'
 };
 const labels = {
@@ -34,22 +35,39 @@ const origin = url => new URL(url).origin;
 const flowEntry = site => site.url === flowPreset.url;
 const periodKey = (site, time = chinaTime()) => dayKey(flowEntry(site) ?
   new Date(time.getTime() - 12 * 3600000) : time);
-const balanceSupported = site => presets.some(p => p.url === site.url);
+// A saved homepage, login page or console URL can represent the same site. Only
+// fixed HTTPS origins are eligible. Never pass custom paths to the login client.
+function agentPage(site) {
+  if (!site) return '';
+  const url = new URL(site.url);
+  if (url.protocol !== 'https:' || url.username || url.password) return '';
+  return agentPages.find(page => origin(page) === url.origin) || '';
+}
+const agentEntry = site => Boolean(agentPage(site));
+const balanceSupported = site => agentEntry(site) || presets.some(p => p.url === site.url);
 const balanceMode = mode => mode === 'balance' || mode === 'balanceView';
 function canonicalLink(url) {
   if (url.origin === origin(flowPreset.url) && !url.search && !url.hash && !url.username && !url.password &&
       /^\/(?:(?:custom\/daily-checkin|checkin|dashboard)\/?)?(?:%E3%80%82|[.])?$/i.test(url.pathname)) return flowPreset.url;
   return url.href;
 }
-const needsRelogin = site => new URL(site.url).hostname === 'agentrouter.org';
-const agentEntry = site => site.url === 'https://agentrouter.org/login' && !site.label;
+const needsRelogin = agentEntry;
 const processed = result => ['done', 'manual', 'visited', 'relogin', 'loggedIn'].includes(result);
 const requiresLogin = result => ['login', 'verify', 'needsRelogin', 'accountError', 'loginUnknown'].includes(result);
-function accountState() {
-  try { return window.Shiqian.agentState(); } catch (_) { return 'off'; }
+let agent = 'off';
+let boundPage = '';
+function syncAccount() {
+  try {
+    agent = window.Shiqian.agentState();
+    boundPage = agent === 'off' ? '' : window.Shiqian.agentPage();
+  } catch (_) {
+    agent = 'off';
+    boundPage = '';
+  }
 }
-let agent = accountState();
-const canRelogin = site => agentEntry(site) && agent === 'ready' &&
+syncAccount();
+const enrolled = site => Boolean(boundPage) && agentPage(site) === boundPage;
+const canRelogin = site => enrolled(site) && agent === 'ready' &&
   !(site.lastDay === dayKey() && ['verify', 'loginUnknown', 'accountError', 'limited', 'needsRelogin'].includes(site.last));
 function receipt(result, via) {
   if (via === 'agent' && result === 'done') return '自动重登 · 已签到';
@@ -104,8 +122,8 @@ if (!data.flowMigrated) {
 function statusFor(site) {
   if (complete(site)) return site.outcome;
   if (needsRelogin(site)) {
-    if (agentEntry(site) && agent === 'blocked') return 'accountError';
-    if (site.last && site.lastDay === dayKey() && agent !== 'off') return site.last;
+    if (enrolled(site) && agent === 'blocked') return 'accountError';
+    if (site.last && site.lastDay === dayKey() && enrolled(site)) return site.last;
     return canRelogin(site) ? 'unchecked' : 'needsRelogin';
   }
   if (site.lastDay === periodKey(site) && requiresLogin(site.last)) return site.last;
@@ -205,7 +223,7 @@ function render() {
   $('results').hidden = Boolean(job) || all || !total || data.batchDay !== displayedDay;
   $('pendingCount').textContent = (total - count) + ' 个站点待处理';
   for (const id of ['history', 'add', 'auto', 'balances']) $(id).disabled = Boolean(job);
-  $('balances').hidden = !data.sites.some(balanceSupported);
+  $('balances').hidden = false;
 
   const list = $('rows');
   list.textContent = '';
@@ -221,9 +239,7 @@ function render() {
     let detail = needsHelp ? labels[status] : signed && site.outcome === 'visited' ? '补贴到账待确认' : '';
     if (signed && site.outcome === 'loggedIn') detail = '奖励到账待确认';
     else if (signed && site.outcome === 'done') detail = ({ agent: '自动重登', api: '接口确认', web: '网页确认' })[site.outcomeVia] || '';
-    else if (!signed && agentEntry(site) && !detail) {
-      detail = agent === 'off' ? '可在右侧菜单开启自动重登' : canRelogin(site) ? '已开启自动重登' : '今天已尝试重登';
-    }
+    if (agentEntry(site) && !needsHelp) detail = new URL(site.url).hostname;
     if (flowEntry(site) && !needsHelp) detail = '北京时间 12:00 重置';
     entry.append(...identity(site, detail));
     if (site.balance && balanceSupported(site) && !data.hideBalances) {
@@ -246,6 +262,18 @@ function render() {
     more.setAttribute('aria-label', '管理' + site.name);
     more.append(icon('more'));
     row.append(entry, action, more);
+    if (agentEntry(site)) {
+      row.classList.add('agent-item');
+      const tools = node('div', 'agent-tools');
+      const setup = button('自动重登设置', 'agent-setup', () => configureAgent(site));
+      setup.prepend(icon('settings'));
+      const quota = button('查本站额度', 'agent-quota', () => run([site], 'balanceView'));
+      quota.prepend(icon('wallet'));
+      setup.disabled = quota.disabled = Boolean(job);
+      tools.append(setup, quota);
+      if (enrolled(site)) tools.append(node('span', 'agent-state', agent === 'blocked' ? '已暂停' : '已开启'));
+      row.append(tools);
+    }
     if (job) {
       more.disabled = true;
       const active = Array.from(job.active).find(([, current]) => current === site);
@@ -368,7 +396,7 @@ function balanceSheet() {
     const row = node('div', 'balance-item');
     const entry = button('', 'balance-open', () => run([site], 'balanceView'));
     const last = snapshot ? (issue ? '上次 ' : '') + snapshotTime(snapshot) : '';
-    const detail = [agentEntry(site) ? '网页账户' : '', issue, last].filter(Boolean).join(' · ');
+    const detail = [agentEntry(site) ? new URL(site.url).hostname : '', issue, last].filter(Boolean).join(' · ');
     const [avatar, copy] = identity(site, detail || '尚未刷新');
     const amount = node('strong', 'balance-value', data.hideBalances ? '••••' : snapshot ? money(snapshot) : '—');
     const title = node('span', 'balance-line');
@@ -384,19 +412,27 @@ function balanceSheet() {
     refresh.append(icon(interactive ? 'enter' : 'refresh'));
     refresh.setAttribute('aria-label', (interactive ? '登录或验证' : '刷新额度') + site.name);
     row.append(entry, refresh);
+    if (agentEntry(site)) {
+      const settings = button('重登设置', 'balance-setup', () => configureAgent(site));
+      settings.setAttribute('aria-label', '自动重登设置 ' + new URL(site.url).hostname);
+      row.append(settings);
+    }
     rows.push(row);
   }
+  if (!sites.some(agentEntry)) rows.push(button('添加 AgentRouter', 'option account', () => chooseAgent()));
   rows.push(node('p', 'help', sites.some(needsRelogin) ?
-    'AgentRouter 读取网页账号，可能与重登账号不同。' : '点站名打开网页，点右侧图标单独刷新。'));
-  const actions = node('div', 'balance-dock');
-  actions.append(button('刷新全部额度', 'primary', () => run(sites, 'balance')));
-  rows.push(actions);
+    'AgentRouter 查的是网页账号。首次请点站名登录，再点「刷新额度」。' : '点站名打开网页，点右侧图标单独刷新。'));
+  if (sites.length) {
+    const actions = node('div', 'balance-dock');
+    actions.append(button('刷新全部额度', 'primary', () => run(sites, 'balance')));
+    rows.push(actions);
+  }
   sheet('剩余额度', ...rows);
 }
 
-window.accountChanged = function () {
-  agent = accountState();
-  const site = data.sites.find(agentEntry);
+window.accountChanged = function (page = agentPages[0]) {
+  syncAccount();
+  const site = data.sites.find(s => agentPage(s) === page);
   if (site && !complete(site)) {
     site.lastDay = site.last = '';
     persist();
@@ -405,17 +441,18 @@ window.accountChanged = function () {
   render();
   toast(agent === 'off' ? '已关闭自动重登并删除登录信息' : agent === 'used' ? '已保存，明天生效' : '已开启自动重登，点一键签到即可使用');
 };
-function configureAgent() {
+function configureAgent(site) {
   if (!window.Shiqian || !window.Shiqian.configureAgent) return toast('请在拾签安卓应用内设置');
-  window.Shiqian.configureAgent();
+  const page = agentPage(site);
+  if (page && !job) window.Shiqian.configureAgent(page);
 }
 function forgetAgent(site) {
-  if (!agentEntry(site) || agent === 'off') return true;
-  if (!window.Shiqian.forgetAgent()) {
+  if (!enrolled(site)) return true;
+  if (!window.Shiqian.forgetAgent(agentPage(site))) {
     toast('删除自动重登信息失败，请重试');
     return false;
   }
-  agent = 'off';
+  syncAccount();
   return true;
 }
 function manage(site) {
@@ -425,7 +462,8 @@ function manage(site) {
     button('编辑站点', 'option', () => edit(site))
   ];
   if (agentEntry(site)) {
-    options.splice(1, 0, button(agent === 'off' ? '开启自动重登' : '管理自动重登', 'option account', configureAgent));
+    options.splice(1, 0, button(enrolled(site) ? '管理自动重登' : '开启自动重登', 'option account', () => configureAgent(site)),
+      button('选择 AgentRouter 地址', 'option', () => chooseAgent(site)));
   } else if (!site.label && (flowEntry(site) || presets.slice(0, 4).some(p => p.url === site.url))) {
     options.splice(1, 0, node('p', 'help', '一键签到时优先使用站点接口，接口不可用时尝试网页。提交后只核对结果。'));
   }
@@ -454,7 +492,7 @@ function manage(site) {
     }));
   }
   options.push(button('移除站点', 'option danger', () => {
-    sheet('移除' + site.name + '？', node('p', '', (agentEntry(site) && agent !== 'off' ? '自动重登信息将一并删除。' : '') +
+    sheet('移除' + site.name + '？', node('p', '', (enrolled(site) ? '自动重登信息将一并删除。' : '') +
       '历史记录会保留。如需退出账号，请先在站点内退出。'),
       button('确认移除', 'primary danger', () => {
         if (!forgetAgent(site)) return;
@@ -467,11 +505,47 @@ function manage(site) {
   sheet(site.name, ...options);
 }
 
+function chooseAgent(site) {
+  const choices = agentPages.map(page => {
+    const host = new URL(page).hostname;
+    const existing = data.sites.find(s => agentPage(s) === page);
+    const description = existing ? existing === site ? '当前使用' : '已添加，点此管理' :
+      page === agentPages[0] ? '默认地址' : '备用地址';
+    const pick = button('', 'template', () => {
+      if (existing) return manage(existing);
+      const apply = () => {
+        if (site) {
+          if (!forgetAgent(site)) return;
+          // Keep the station's name and daily progress but never carry a balance or
+          // an account configuration across origins.
+          site.url = page;
+          site.label = '';
+          site.joined = false;
+          site.lastDay = site.last = '';
+          delete site.balance;
+          delete site.balanceIssue;
+        } else data.sites.push(newSite({ name: 'AgentRouter', url: page }));
+        persist();
+        closeSheet();
+        render();
+        toast('已选择 ' + host + '，请在此地址单独登录');
+      };
+      if (!site) return apply();
+      sheet('切换到 ' + host + '？', node('p', '', (enrolled(site) ? '原地址的自动重登设置将被删除。' : '') +
+        '保留历史和今日签到进度，余额与登录资料不会转到新地址。'),
+        button('确认切换', 'primary', apply), button('返回', 'option', () => chooseAgent(site)));
+    });
+    pick.append(...identity({name:host, url:page}, description), icon(existing === site && site ? 'tick' : 'enter'));
+    return pick;
+  });
+  sheet('AgentRouter 地址', ...choices, node('p', 'help', '请选择你信任的登录地址。两个域名不共用登录资料。'));
+}
 function addSheet() {
-  const templates = presets.filter(p => !data.sites.some(s => origin(s.url) === origin(p.url)));
+  const templates = presets.filter(p => !data.sites.some(s => origin(s.url) === origin(p.url) || (agentEntry(p) && agentEntry(s))));
   if (!templates.length) return edit();
   const choices = templates.map(p => {
     const pick = button('', 'template', () => {
+      if (agentEntry(p)) return chooseAgent();
       data.sites.push(newSite(p));
       persist();
       closeSheet();
@@ -522,7 +596,7 @@ function edit(site) {
     const label = buttonText.input.value.trim();
     const values = { name: title, url: url.href, label };
     if (site) {
-      if (!agentEntry(values) && !forgetAgent(site)) return;
+      if (agentPage(site) !== agentPage(values) && !forgetAgent(site)) return;
       if (site.url !== url.href) {
         delete site.balance;
         delete site.balanceIssue;
@@ -537,7 +611,7 @@ function edit(site) {
     render();
   };
   sheet(site ? '编辑站点' : '自定义站点', name.label, link.label, buttonText.label,
-    node('p', 'help', site && agentEntry(site) && agent !== 'off' ? '更改网址或指定按钮文字会删除本机保存的重登信息。' :
+    node('p', 'help', site && agentEntry(site) ? 'AgentRouter 按域名识别，无需指定按钮文字。更改域名会删除原域名已保存的重登信息。' :
       '请填写登录后的签到页。指定文字时，只点击与之完全相同的按钮。'),
     error, button('保存', 'primary', save));
 }
@@ -562,8 +636,8 @@ function resultSheet() {
       if (awaitingReceipt(site) && requiresLogin(status)) action = status === 'login' ? '登录后核对' : '验证后核对';
       row.append(...identity(site, labels[status]), node('span', 'result-action', action));
       rows.push(row);
-      if (agentEntry(site) && ['off', 'blocked'].includes(agent) && window.Shiqian.configureAgent) {
-        rows.push(button(agent === 'off' ? '开启 AgentRouter 自动重登' : '更新 AgentRouter 重登账号', 'option account', configureAgent));
+      if (agentEntry(site) && (!enrolled(site) || agent === 'blocked') && window.Shiqian.configureAgent) {
+        rows.push(button(!enrolled(site) ? '开启 AgentRouter 自动重登' : '更新 AgentRouter 重登账号', 'option account', () => configureAgent(site)));
       }
     }
     if (interactive.length > 1) {
@@ -591,7 +665,7 @@ function run(sites, mode) {
     data.batchDay = dayKey();
     persist();
   }
-  agent = accountState();
+  syncAccount();
   const queue = sites.filter(s => !silent || ((!needsRelogin(s) || canRelogin(s)) &&
     !awaitingReceipt(s) && statusFor(s) !== 'limited'));
   job = { queue, mode, total: queue.length, active: new Map(), periods: new Map(),
@@ -608,7 +682,7 @@ function next() {
     job.periods.set(id, periodKey(site));
     try {
       window.Shiqian.start(JSON.stringify({
-        id, mode: job.mode, url: site.url, label: site.label, name: site.name,
+        id, mode: job.mode, url: agentPage(site) || site.url, label: agentEntry(site) ? '' : site.label, name: site.name,
         autoLogin: ['batch', 'auto'].includes(job.mode) && canRelogin(site),
         checkOnly: balanceMode(job.mode) || awaitingReceipt(site)
       }));
@@ -632,7 +706,7 @@ window.stopRun = function () {
   const stopped = job;
   job = null;
   window.Shiqian.cancel();
-  agent = accountState();
+  syncAccount();
   if (balanceMode(stopped.mode)) {
     render();
     balanceSheet();
@@ -683,7 +757,7 @@ window.siteResult = function (id, result, method, snapshot) {
     next();
     return;
   }
-  if (agentEntry(site)) agent = accountState();
+  if (agentEntry(site)) syncAccount();
   const via = ['api', 'web', 'agent'].includes(method) ? method : awaitingReceipt(site) ? site.via : '';
   if (result !== 'skip' && !Object.prototype.hasOwnProperty.call(labels, result)) result = 'failed';
   if (result === 'skip' && awaitingReceipt(site) && !requiresLogin(statusFor(site))) result = 'unconfirmed';
@@ -715,7 +789,7 @@ function refreshClock() {
   if (dayKey() !== displayedDay || periodKey(flowPreset) !== displayedPeriod) render();
 }
 window.onForeground = function () {
-  agent = accountState();
+  syncAccount();
   refreshClock();
   autoRun();
 };
