@@ -1,0 +1,208 @@
+package cn.shijian.shiqian;
+
+import android.app.AlertDialog;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.util.SparseArray;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+
+import org.json.JSONObject;
+import java.io.ByteArrayInputStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Only included in the separately signed offline test application. */
+public final class OfflineChecks extends Instrumentation {
+    private int count;
+    private MainActivity activity;
+    private WebView home;
+    private FrameLayout root;
+    private void check(boolean pass, String name) {
+        if (!pass) throw new AssertionError(name);
+        count++;
+    }
+    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    @Override public void onStart() {
+        Bundle out = new Bundle();
+        try {
+            Context ctx = getTargetContext();
+            check("cn.shijian.shiqian.offline".equals(ctx.getPackageName()), "isolated package");
+            check(ctx.checkSelfPermission("android.permission.INTERNET") == PackageManager.PERMISSION_DENIED, "offline");
+            ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).edit().clear().commit();
+            activity = (MainActivity) startActivitySync(new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            runOnMainSync(() -> {
+                root = (FrameLayout) ((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0);
+                home = (WebView) root.getChildAt(0);
+            });
+            await("typeof window.siteSubmitted === 'function' && window.Shiqian.agentState()==='off'", "dashboard");
+            testAccount(ctx);
+            testResults();
+            testApi();
+            testFlow(true);
+            testFlow(false);
+            out.putString("summary", "PASS " + count + " offline Android assertions");
+            finish(-1, out);
+        } catch (Throwable e) {
+            out.putString("summary", "FAIL after " + count + " assertions: " + e.getClass().getSimpleName()
+                    + (e instanceof AssertionError ? " " + e.getMessage() : ""));
+            finish(0, out);
+        }
+    }
+    private static void edits(View view, List<EditText> fields) {
+        if (view instanceof EditText) fields.add((EditText)view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i=0; i<group.getChildCount(); i++) edits(group.getChildAt(i), fields);
+        }
+    }
+    private void testAccount(Context ctx) throws Exception {
+        AgentAccount account = new AgentAccount(ctx);
+        String generated = UUID.randomUUID().toString();
+        String user = "offline@example.invalid";
+        runOnMainSync(() -> {
+            AlertDialog dialog = account.settings(activity, () -> home.evaluateJavascript("window.accountChanged()", null));
+            List<EditText> fields = new ArrayList<>();
+            edits(dialog.getWindow().getDecorView(), fields);
+            fields.get(0).setText(user);
+            fields.get(1).setText(generated);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        check("ready".equals(account.state()), "native save");
+        await("window.Shiqian.agentState()==='ready' && canRelogin(data.sites[5])", "agent bridge");
+        String saved = ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).getAll().toString();
+        check(!saved.contains(user) && !saved.contains(generated), "ciphertext only");
+        JSONObject test = new JSONObject(new String(new AgentAccount(ctx).loginBody(), StandardCharsets.UTF_8));
+        check(user.equals(test.getString("username")) && generated.equals(test.getString("password")), "Keystore round trip");
+        check(account.reserve() && !new AgentAccount(ctx).reserve(), "daily limit");
+        account.block();
+        check("blocked".equals(account.state()), "failed login locked");
+        runOnMainSync(() -> account.settings(activity, () -> home.evaluateJavascript("window.accountChanged()", null))
+                .getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+        await("window.Shiqian.agentState()==='off' && !canRelogin(data.sites[5])", "remove settings");
+        check(!ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).contains("payload"), "removed payload");
+        java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        check(!store.containsAlias("cn.shijian.shiqian.agent.login.v1"), "removed key");
+    }
+    private void testResults() throws Exception {
+        JSONObject info = new JSONObject().put("success", true);
+        JSONObject data = new JSONObject();
+        info.put("data", data);
+        check("verify".equals(AgentLogin.preflight(info)), "unknown challenge");
+        data.put("turnstile_check", true);
+        check("verify".equals(AgentLogin.preflight(info)), "verification");
+        data.put("turnstile_check", false);
+        check(AgentLogin.preflight(info) == null, "password allowed");
+        data.put("password_login", false);
+        check("needsRelogin".equals(AgentLogin.preflight(info)), "password unavailable");
+        check("loginUnknown".equals(AgentLogin.outcome(info)), "insufficient evidence");
+        data.put("id", 1).put("username", "offline").put("checked_in", false);
+        check("loggedIn".equals(AgentLogin.outcome(info)), "login only");
+        data.put("checked_in", true);
+        check("done".equals(AgentLogin.outcome(info)), "credited");
+        data.put("require_2fa", true);
+        check("verify".equals(AgentLogin.outcome(info)), "MFA");
+        check("accountError".equals(AgentLogin.outcome(new JSONObject().put("success", false))), "rejection");
+    }
+    private String js(String code) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>();
+        runOnMainSync(() -> home.evaluateJavascript(code, s -> { result.set(s); latch.countDown(); }));
+        if (!latch.await(5, TimeUnit.SECONDS)) throw new AssertionError("JS timeout");
+        return result.get();
+    }
+    private void await(String code, String name) throws Exception {
+        for (int i=0; i<80; i++) {
+            if ("true".equals(js(code))) { count++; return; }
+            Thread.sleep(125);
+        }
+        throw new AssertionError(name);
+    }
+    private Object field(String name) throws Exception {
+        Field f = MainActivity.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(activity);
+    }
+    @SuppressWarnings("unchecked") private void testApi() throws Exception {
+        // Exercise the real WebView polling, native callback, persisted reservation and result UI.
+        final String function = (String) field("checkFunction");
+        final SparseArray<SitePanel> panels = (SparseArray<SitePanel>)field("sites");
+        js("job={mode:'batch',queue:[],total:1,active:new Map([[37,data.sites[1]]]),limit:3};"
+                + "data.sites[1].signed=data.sites[1].submittedDay='';render()");
+        runOnMainSync(() -> {
+            SitePanel panel = new SitePanel(activity, 37, function, "https://apikey.casa/redeem", "", "casa", "batch");
+            WebView web = (WebView) panel.getChildAt(2);
+            WebViewClient events = web.getWebViewClient();
+            web.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView v, String url) { events.onPageFinished(v, url); }
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                    boolean script = r.getUrl().getPath().equals("/assets/index-mock.js");
+                    String fixture = script ?
+                        "let posts=0;export const f={defaults:{baseURL:'/api/v1'},interceptors:{}," +
+                        "get:async p=>({data:p==='/auth/me'?{balance:71.25}:{checked_in:false,reward:4}})," +
+                        "post:async p=>({data:{checked_in:p==='/redeem/checkin'&&++posts===1}})}" :
+                        "<!doctype html><body><script type='module' src='/assets/index-mock.js'></script></body>";
+                    return new WebResourceResponse(script ? "application/javascript" : "text/html", "UTF-8",
+                            new ByteArrayInputStream(fixture.getBytes(StandardCharsets.UTF_8)));
+                }
+            });
+            panels.put(37, panel);
+            root.addView(panel, 0);
+            panel.begin(true, false);
+        });
+        await("job===null && data.sites[1].outcomeVia==='api' && data.sites[1].outcome==='done' && complete(data.sites[1])",
+                "WebView module, API and receipt");
+        check("true".equals(js("JSON.parse(localStorage.getItem(storeKey)).sites[1].submittedDay===''")), "pending cleared");
+        check("true".equals(js("data.sites[1].balance.total===71.25")), "balance after check-in");
+        check(SitePanel.numericBalance("{\"total\":\"100\",\"unit\":\"$\"}") == null, "reject nonnumeric");
+        check(SitePanel.numericBalance("{\"total\":9,\"unit\":\"$\",\"ignored\":\"test\"}").length() == 2, "only amount and unit");
+    }
+
+    @SuppressWarnings("unchecked") private void testFlow(boolean only) throws Exception {
+        final String function = (String) field("checkFunction");
+        final SparseArray<SitePanel> panels = (SparseArray<SitePanel>)field("sites");
+        final String mode = only ? "balance" : "batch";
+        js("closeSheet();job={mode:'" + mode + "',queue:[],total:1,active:new Map([[38,data.sites[6]]]),limit:3};"
+                + "data.sites[6].signed=data.sites[6].submittedDay='';delete data.sites[6].balance;render()");
+        runOnMainSync(() -> {
+            SitePanel panel = new SitePanel(activity, 38, function, "https://ai.chatflowsai.com/custom/daily-checkin", "", "ChatflowsAI", mode);
+            WebView web = (WebView) panel.getChildAt(2);
+            WebViewClient events = web.getWebViewClient();
+            web.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView v, String url) { events.onPageFinished(v, url); }
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                    String fixture = r.getUrl().getPath().equals("/checkin/") ?
+                        "<!doctype html><body><span id='statusBadge'>OK</span><script>let posts=0;" +
+                        "async function api(path,opts={}){if(opts.method==='POST')posts++;" +
+                        "return {res:{status:200},data:{code:0,data:path==='/api/checkin'?{amount:50}:" +
+                        "{period_key:new Date(Date.now()-14400000).toISOString().slice(0,10),can_checkin:!posts,balance:25+50*posts}}}}" +
+                        "</script>" :
+                        "<!doctype html><body><iframe class='custom-embed-frame' src='/checkin/'></iframe></body>";
+                    return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(fixture.getBytes(StandardCharsets.UTF_8)));
+                }
+            });
+            panels.put(38, panel);
+            root.addView(panel, 0);
+            panel.begin(true, only);
+        });
+        await("job===null && data.sites[6].balance && data.sites[6].balance.total===" + (only ? "25" : "75"),
+                only ? "balance only, no POST" : "flow check-in with fresh balance");
+        check((only ? "false" : "true").equals(js("complete(data.sites[6])")), "independent check-in status");
+    }
+}

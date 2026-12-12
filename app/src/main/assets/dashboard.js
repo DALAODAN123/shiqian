@@ -1,0 +1,745 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const flowPreset = { name: 'ChatflowsAI', url: 'https://ai.chatflowsai.com/custom/daily-checkin' };
+const presets = [
+  { name: '星驰公益', url: 'https://xingchiapi.com/dashboard' },
+  { name: 'casa', url: 'https://apikey.casa/redeem' },
+  { name: 'OmniAI', url: 'https://sub.omniai.cc/custom/daily-checkin' },
+  { name: 'OpenMinds', url: 'https://openminds.one/custom/claim' },
+  { name: 'freegg', url: 'https://freegg.app/dashboard/' },
+  { name: 'AgentRouter', url: 'https://agentrouter.org/login' },
+  flowPreset
+];
+const siteIcons = {
+  'xingchiapi.com': 'star', 'apikey.casa': 'fish', 'sub.omniai.cc': 'infinity',
+  'openminds.one': 'planet', 'freegg.app': 'leaf', 'agentrouter.org': 'route',
+  'ai.chatflowsai.com': 'flow'
+};
+const labels = {
+  done: '已签到', manual: '手动记录', login: '需登录', verify: '需验证', ready: '待签到',
+  needsRelogin: '需重新登录', unchecked: '尚未检查',
+  visited: '已访问 · 补贴待确认', relogin: '已确认重登', full: '余额已满',
+  loggedIn: '已重登 · 奖励待确认', accountError: '重登暂停，请检查账号',
+  loginUnknown: '重登结果待核对', limited: '请求受限，稍后查看',
+  network: '页面加载失败', unknown: '未找到签到按钮', unconfirmed: '待确认',
+  disabled: '签到未开放', failed: '签到失败'
+};
+const storeKey = 'shiqian.v1';
+const weekdays = '日一二三四五六';
+const pad = n => String(n).padStart(2, '0');
+const chinaTime = () => new Date(Date.now() + 8 * 3600000);
+const dayKey = (date = chinaTime()) => date.toISOString().slice(0, 10);
+const origin = url => new URL(url).origin;
+const flowEntry = site => site.url === flowPreset.url;
+const periodKey = (site, time = chinaTime()) => dayKey(flowEntry(site) ?
+  new Date(time.getTime() - 12 * 3600000) : time);
+const balanceSupported = site => presets.some(p => p.url === site.url);
+const balanceMode = mode => mode === 'balance' || mode === 'balanceView';
+function canonicalLink(url) {
+  if (url.origin === origin(flowPreset.url) && !url.search && !url.hash && !url.username && !url.password &&
+      /^\/(?:(?:custom\/daily-checkin|checkin|dashboard)\/?)?(?:%E3%80%82|[.])?$/i.test(url.pathname)) return flowPreset.url;
+  return url.href;
+}
+const needsRelogin = site => new URL(site.url).hostname === 'agentrouter.org';
+const agentEntry = site => site.url === 'https://agentrouter.org/login' && !site.label;
+const processed = result => ['done', 'manual', 'visited', 'relogin', 'loggedIn'].includes(result);
+const requiresLogin = result => ['login', 'verify', 'needsRelogin', 'accountError', 'loginUnknown'].includes(result);
+function accountState() {
+  try { return window.Shiqian.agentState(); } catch (_) { return 'off'; }
+}
+let agent = accountState();
+const canRelogin = site => agentEntry(site) && agent === 'ready' &&
+  !(site.lastDay === dayKey() && ['verify', 'loginUnknown', 'accountError', 'limited', 'needsRelogin'].includes(site.last));
+function receipt(result, via) {
+  if (via === 'agent' && result === 'done') return '自动重登 · 已签到';
+  if (via === 'api') return '接口 · ' + labels[result];
+  if (via === 'web') return '网页 · ' + labels[result];
+  return labels[result];
+}
+const newSite = spec => Object.assign({ label: '', joined: false, last: '', signed: '' }, spec);
+const complete = site => site.signed === periodKey(site);
+const awaitingReceipt = site => site.submittedDay === periodKey(site);
+let data = JSON.parse(localStorage.getItem(storeKey) || 'null') ||
+  { sites: presets.map(newSite), history: [], auto: false, lastAuto: '' };
+let job = null;
+let nextRequest = 1;
+let toastTimer;
+let displayedDay;
+let displayedPeriod;
+
+// Version 1.0 only stored the date in history. Restore it for same-day retries.
+for (const site of data.sites) {
+  if (site.last && !site.lastDay) {
+    const last = data.history.find(entry => entry.url === site.url && entry.result === site.last);
+    site.lastDay = last ? last.day : '';
+  }
+  if (site.last === 'unconfirmed' && !site.submittedDay) site.submittedDay = site.lastDay;
+}
+
+// Reuse the user's existing entry, including links pasted with a final Chinese full stop.
+// Apply once so a later removal stays removed. History keeps the actual calendar day.
+if (!data.flowMigrated) {
+  const existing = data.sites.find(s => origin(s.url) === origin(flowPreset.url));
+  if (!existing) data.sites.push(newSite(flowPreset));
+  else if (canonicalLink(new URL(existing.url)) === flowPreset.url) {
+    const old = existing.url;
+    existing.url = flowPreset.url;
+    if (/^(?:签到|立即签到|每日签到|签到领取\s*\d+(?:\.\d+)?\s*额度)$/.test(existing.label)) existing.label = '';
+    for (const entry of data.history.filter(h => h.url === old)) {
+      entry.url = flowPreset.url;
+      const stamp = new Date(entry.day + 'T' + (entry.time || '12:00') + ':00Z');
+      if (Number.isFinite(stamp.getTime())) entry.period = periodKey(existing, stamp);
+    }
+    for (const key of ['signed', 'lastDay', 'submittedDay']) {
+      const entry = data.history.find(h => h.url === existing.url && h.day === existing[key] &&
+        (key === 'signed' ? processed(h.result) : key === 'submittedDay' ? h.result === 'unconfirmed' : h.result === existing.last));
+      if (entry && entry.period) existing[key] = entry.period;
+    }
+  }
+  data.flowMigrated = true;
+  persist();
+}
+
+function statusFor(site) {
+  if (complete(site)) return site.outcome;
+  if (needsRelogin(site)) {
+    if (agentEntry(site) && agent === 'blocked') return 'accountError';
+    if (site.last && site.lastDay === dayKey() && agent !== 'off') return site.last;
+    return canRelogin(site) ? 'unchecked' : 'needsRelogin';
+  }
+  if (site.lastDay === periodKey(site) && requiresLogin(site.last)) return site.last;
+  if (awaitingReceipt(site)) return 'unconfirmed';
+  if (site.last && site.lastDay === periodKey(site)) return site.last;
+  return site.joined ? 'unchecked' : 'login';
+}
+
+function node(tag, className, content) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (content !== undefined) element.textContent = content;
+  return element;
+}
+function button(text, cls, handler) {
+  const b = node('button', cls, text);
+  b.type = 'button';
+  b.onclick = handler;
+  return b;
+}
+function icon(kind) {
+  const canvas = node('canvas');
+  canvas.dataset.icon = kind;
+  canvas.setAttribute('aria-hidden', 'true');
+  return canvas;
+}
+function toast(message) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3000);
+}
+function persist() {
+  try {
+    localStorage.setItem(storeKey, JSON.stringify(data));
+    return true;
+  } catch (_) {
+    toast('本机存储空间不足，本次修改未保存');
+    return false;
+  }
+}
+function record(site, result, via = '') {
+  const now = chinaTime();
+  const day = dayKey(now);
+  const period = periodKey(site, now);
+  if (['done', 'ready', 'visited', 'full'].includes(result)) site.joined = true;
+  if (result === 'login') site.joined = false;
+  site.last = result;
+  site.via = via;
+  site.lastDay = period;
+  if (result === 'unconfirmed') site.submittedDay = period;
+  if (processed(result) || ['failed', 'full', 'disabled'].includes(result)) site.submittedDay = '';
+  if (processed(result)) {
+    site.signed = period;
+    site.outcome = result;
+    site.outcomeVia = via;
+  }
+  const time = pad(now.getUTCHours()) + ':' + pad(now.getUTCMinutes());
+  const previous = data.history.find(e => e.day === day && e.url === site.url && (e.period || e.day) === period);
+  if (!previous || previous.result !== result || (previous.via || '') !== via) {
+    data.history.unshift({ day, time, name: site.name, url: site.url, result, via, period });
+    data.history.length = Math.min(500, data.history.length);
+  }
+  persist();
+}
+function identity(site, secondary) {
+  const host = new URL(site.url).hostname;
+  const type = siteIcons[host] || '';
+  const avatar = node('span', 'avatar ' + type);
+  avatar.append(type ? icon(type) : Array.from(site.name)[0].toUpperCase());
+  const copy = node('span', 'copy');
+  copy.append(node('strong', '', site.name), node('small', '', secondary || host));
+  return [avatar, copy];
+}
+function render() {
+  const now = chinaTime();
+  if ((displayedDay !== dayKey(now) || displayedPeriod !== periodKey(flowPreset, now)) &&
+      $('body').querySelector('.result-title')) closeSheet();
+  displayedDay = dayKey(now);
+  displayedPeriod = periodKey(flowPreset, now);
+  $('date').textContent = (now.getUTCMonth() + 1) + '月' + now.getUTCDate() + '日　周' + weekdays[now.getUTCDay()];
+  const total = data.sites.length;
+  const count = data.sites.filter(complete).length;
+  const all = total > 0 && count === total;
+  $('count').textContent = count;
+  $('total').textContent = total;
+  $('caption').textContent = all ? '今天全部处理完毕' : '今日进度';
+  $('batch').querySelector('span').textContent = !total ? '添加站点' : all ? '查看今日记录' : '一键签到';
+  $('batch').classList.toggle('complete', all);
+  $('batch').hidden = Boolean(job);
+  $('running').hidden = !job;
+  $('auto').checked = data.auto;
+  if (job) {
+    const finished = job.total - job.active.size - job.queue.length;
+    $('runningSite').textContent = (balanceMode(job.mode) ? '更新额度　' : '正在签到　') + finished + ' / ' + job.total;
+  }
+  $('results').hidden = Boolean(job) || all || !total || data.batchDay !== displayedDay;
+  $('pendingCount').textContent = (total - count) + ' 个站点待处理';
+  for (const id of ['history', 'add', 'auto', 'balances']) $(id).disabled = Boolean(job);
+  $('balances').hidden = !data.sites.some(balanceSupported);
+
+  const list = $('rows');
+  list.textContent = '';
+  if (!total) list.append(node('p', 'empty', '添加常用站点后，就可以在这里签到'));
+  data.sites.forEach(site => {
+    const signed = complete(site);
+    const open = () => run([site], 'single');
+    const row = node('div', 'item');
+    const entry = button('', 'identity', open);
+    const status = statusFor(site);
+    const needsHelp = !signed && ['verify', 'failed', 'unconfirmed', 'unknown', 'disabled', 'network', 'full',
+      'limited', 'accountError', 'loginUnknown'].includes(status);
+    let detail = needsHelp ? labels[status] : signed && site.outcome === 'visited' ? '补贴到账待确认' : '';
+    if (signed && site.outcome === 'loggedIn') detail = '奖励到账待确认';
+    else if (signed && site.outcome === 'done') detail = ({ agent: '自动重登', api: '接口确认', web: '网页确认' })[site.outcomeVia] || '';
+    else if (!signed && agentEntry(site) && !detail) {
+      detail = agent === 'off' ? '可在右侧菜单开启自动重登' : canRelogin(site) ? '已开启自动重登' : '今天已尝试重登';
+    }
+    if (flowEntry(site) && !needsHelp) detail = '北京时间 12:00 重置';
+    entry.append(...identity(site, detail));
+    if (site.balance && balanceSupported(site) && !data.hideBalances) {
+      const caption = node('span', 'quota-caption');
+      caption.append(node('b', '', money(site.balance)), node('span', '', snapshotTime(site.balance)));
+      entry.querySelector('.copy').append(caption);
+      if (!detail && !job) entry.querySelector('small').hidden = true;
+    }
+    const available = site.joined || (site.balance && !site.balanceIssue);
+    let state = needsRelogin(site) ? '去重登' : available ? '去签到' : '去登录';
+    if (available && new URL(site.url).hostname === 'freegg.app') state = '去访问';
+    if (available && new URL(site.url).hostname === 'openminds.one') state = '去领取';
+    if (needsHelp) state = status === 'verify' ? '去验证' : '去查看';
+    const autoAction = !signed && canRelogin(site) && !needsHelp;
+    if (autoAction) state = '自动重登';
+    if (signed) state = ({ visited: '已访问', relogin: '已重登', loggedIn: '已重登', manual: '手动记录' })[site.outcome] || '已签到';
+    const action = button(state, 'badge' + (signed ? ' signed' : needsHelp ? ' warn' : ''), open);
+    if (autoAction) action.onclick = () => run([site], 'batch');
+    const more = button('', 'more', () => manage(site));
+    more.setAttribute('aria-label', '管理' + site.name);
+    more.append(icon('more'));
+    row.append(entry, action, more);
+    if (job) {
+      more.disabled = true;
+      const active = Array.from(job.active).find(([, current]) => current === site);
+      if (active) {
+        entry.querySelector('small').textContent = awaitingReceipt(site) ? '等待站点确认' : '正在检查';
+        action.className = 'badge active';
+        action.textContent = '查看网页';
+        entry.onclick = action.onclick = () => window.Shiqian.reveal(active[0]);
+        if (balanceMode(job.mode)) {
+          entry.querySelector('small').textContent = '正在读取余额';
+          action.textContent = '刷新中';
+          entry.disabled = action.disabled = true;
+        } else if (agentEntry(site) && ['batch', 'auto'].includes(job.mode)) {
+          entry.querySelector('small').textContent = '正在自动重登';
+          action.textContent = '登录中';
+          entry.disabled = action.disabled = true;
+        }
+      } else {
+        entry.disabled = action.disabled = true;
+        if (job.queue.includes(site)) action.textContent = '等待中';
+      }
+    }
+    list.append(row);
+  });
+  renderWeek(now);
+  document.querySelectorAll('#rows canvas, #week canvas').forEach(paintIcon);
+}
+
+function renderWeek(now) {
+  let days = 0;
+  $('week').textContent = '';
+  for (let i = 6; i >= 0; i--) {
+    const date = new Date(now.getTime() - i * 86400000);
+    const day = dayKey(date);
+    const signed = data.history.some(e => e.day === day && processed(e.result));
+    if (signed) days++;
+    const dayButton = button('', i ? 'day' : 'day today', () => historySheet(day));
+    dayButton.disabled = Boolean(job);
+    dayButton.setAttribute('aria-label', day + ' 签到记录');
+    const number = node('b', signed ? 'has-sign' : '');
+    number.append(signed ? icon('tick') : date.getUTCDate());
+    dayButton.append(node('span', '', i ? '周' + weekdays[date.getUTCDay()] : '今天'), number);
+    $('week').append(dayButton);
+  }
+  $('weekSummary').textContent = '已打卡 ' + days + ' 天';
+}
+
+function sheet(title, ...items) {
+  $('sheetTitle').textContent = title;
+  const content = $('body');
+  content.textContent = '';
+  content.append(...items);
+  document.body.classList.add('modal');
+  $('shade').hidden = false;
+  content.scrollTop = 0;
+  content.querySelectorAll('canvas').forEach(paintIcon);
+}
+window.closeSheet = function () {
+  if ($('shade').hidden) return false;
+  $('shade').hidden = true;
+  document.body.classList.remove('modal');
+  $('body').textContent = '';
+  return true;
+};
+
+function historySheet(date) {
+  const rows = [];
+  let previous;
+  for (const entry of data.history) {
+    if (date && entry.day !== date) continue;
+    if (!date && previous !== entry.day) rows.push(node('h3', 'history-date', entry.day));
+    previous = entry.day;
+    const row = node('div', 'history-line');
+    const success = processed(entry.result);
+    row.append(node('small', '', entry.time), node('strong', '', entry.name),
+      node('span', success ? 'good' : '', receipt(entry.result, entry.via)));
+    rows.push(row);
+  }
+  if (!rows.length) rows.push(node('p', 'empty', '暂无签到记录'));
+  sheet(date || '签到记录', ...rows);
+}
+
+function money(snapshot, total = snapshot.total) {
+  const value = total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  return snapshot.unit === '额度' ? value + ' 额度' : snapshot.unit + value;
+}
+function snapshotTime(snapshot) {
+  const at = new Date(snapshot.at + 8 * 3600000);
+  return (dayKey(at) === dayKey() ? '' : (at.getUTCMonth() + 1) + '/' + at.getUTCDate() + ' ') +
+    pad(at.getUTCHours()) + ':' + pad(at.getUTCMinutes());
+}
+function saveBalance(site, value, status) {
+  if (!balanceSupported(site)) return;
+  if (value && Number.isFinite(value.total) && Math.abs(value.total) < 1e12 &&
+      ['$', '¥', '￥', '额度'].includes(value.unit)) {
+    site.balance = { total: value.total, unit: value.unit, at: Date.now() };
+    if (site.url === 'https://openminds.one/custom/claim' && Number.isFinite(value.permanent) &&
+        value.permanent >= 0 && value.permanent <= value.total) site.balance.permanent = value.permanent;
+    site.balanceIssue = '';
+  } else if (status !== 'skip') {
+    site.balanceIssue = ({ login: '需网页登录', verify: '需本人验证', network: '连接失败', limited: '请求受限' })[status] || '未读到额度';
+    if (status === 'login') delete site.balance;
+  }
+}
+function balanceSheet() {
+  const sites = data.sites.filter(balanceSupported);
+  const rows = [];
+  const top = node('div', 'balance-info');
+  top.append(node('span', '', '上次读取时间为北京时间'), button(data.hideBalances ? '显示金额' : '隐藏金额', 'icon-label', () => {
+    data.hideBalances = !data.hideBalances;
+    persist();
+    render();
+    balanceSheet();
+  }));
+  rows.push(top);
+  for (const site of sites) {
+    const snapshot = site.balance;
+    const issue = site.balanceIssue;
+    const interactive = ['需网页登录', '需本人验证'].includes(issue);
+    const row = node('div', 'balance-item');
+    const entry = button('', 'balance-open', () => run([site], 'balanceView'));
+    const last = snapshot ? (issue ? '上次 ' : '') + snapshotTime(snapshot) : '';
+    const detail = [agentEntry(site) ? '网页账户' : '', issue, last].filter(Boolean).join(' · ');
+    const [avatar, copy] = identity(site, detail || '尚未刷新');
+    const amount = node('strong', 'balance-value', data.hideBalances ? '••••' : snapshot ? money(snapshot) : '—');
+    const title = node('span', 'balance-line');
+    title.append(copy.firstChild, amount);
+    copy.prepend(title);
+    if (!data.hideBalances && snapshot && snapshot.permanent !== undefined) {
+      copy.append(node('small', 'split-credit', '每日 ' + money(snapshot, snapshot.total - snapshot.permanent) +
+        ' · 永久 ' + money(snapshot, snapshot.permanent)));
+    }
+    entry.append(avatar, copy);
+    entry.setAttribute('aria-label', '打开' + site.name + '额度页');
+    const refresh = button('', 'balance-refresh', () => run([site], interactive ? 'balanceView' : 'balance'));
+    refresh.append(icon(interactive ? 'enter' : 'refresh'));
+    refresh.setAttribute('aria-label', (interactive ? '登录或验证' : '刷新额度') + site.name);
+    row.append(entry, refresh);
+    rows.push(row);
+  }
+  rows.push(node('p', 'help', sites.some(needsRelogin) ?
+    'AgentRouter 读取网页账号，可能与重登账号不同。' : '点站名打开网页，点右侧图标单独刷新。'));
+  const actions = node('div', 'balance-dock');
+  actions.append(button('刷新全部额度', 'primary', () => run(sites, 'balance')));
+  rows.push(actions);
+  sheet('剩余额度', ...rows);
+}
+
+window.accountChanged = function () {
+  agent = accountState();
+  const site = data.sites.find(agentEntry);
+  if (site && !complete(site)) {
+    site.lastDay = site.last = '';
+    persist();
+  }
+  closeSheet();
+  render();
+  toast(agent === 'off' ? '已关闭自动重登并删除登录信息' : agent === 'used' ? '已保存，明天生效' : '已开启自动重登，点一键签到即可使用');
+};
+function configureAgent() {
+  if (!window.Shiqian || !window.Shiqian.configureAgent) return toast('请在拾签安卓应用内设置');
+  window.Shiqian.configureAgent();
+}
+function forgetAgent(site) {
+  if (!agentEntry(site) || agent === 'off') return true;
+  if (!window.Shiqian.forgetAgent()) {
+    toast('删除自动重登信息失败，请重试');
+    return false;
+  }
+  agent = 'off';
+  return true;
+}
+function manage(site) {
+  const options = [
+    node('p', '', site.url),
+    button('打开站点', 'option', () => run([site], 'single')),
+    button('编辑站点', 'option', () => edit(site))
+  ];
+  if (agentEntry(site)) {
+    options.splice(1, 0, button(agent === 'off' ? '开启自动重登' : '管理自动重登', 'option account', configureAgent));
+  } else if (!site.label && (flowEntry(site) || presets.slice(0, 4).some(p => p.url === site.url))) {
+    options.splice(1, 0, node('p', 'help', '一键签到时优先使用站点接口，接口不可用时尝试网页。提交后只核对结果。'));
+  }
+  if (balanceSupported(site)) {
+    options.push(button('刷新本站额度', 'option', () => run([site], 'balance')));
+  }
+  if (!complete(site)) {
+    options.push(button('手动记录今日已签', 'option', () => {
+      sheet('今天已在' + site.name + '签到？', node('p', '', '确认后将标注为手动记录，今天的一键签到会跳过此站。'),
+        button('确认已签', 'primary', () => {
+          record(site, 'manual');
+          closeSheet();
+          render();
+        }));
+    }));
+  }
+  if (complete(site) && ['manual', 'relogin'].includes(site.outcome)) {
+    options.push(button('撤销今天的手动记录', 'option', () => {
+      site.signed = '';
+      site.last = '';
+      data.history = data.history.filter(e => !((e.period || e.day) === periodKey(site) && e.url === site.url && e.result === site.outcome));
+      site.outcome = '';
+      persist();
+      closeSheet();
+      render();
+    }));
+  }
+  options.push(button('移除站点', 'option danger', () => {
+    sheet('移除' + site.name + '？', node('p', '', (agentEntry(site) && agent !== 'off' ? '自动重登信息将一并删除。' : '') +
+      '历史记录会保留。如需退出账号，请先在站点内退出。'),
+      button('确认移除', 'primary danger', () => {
+        if (!forgetAgent(site)) return;
+        data.sites = data.sites.filter(s => s !== site);
+        persist();
+        closeSheet();
+        render();
+      }));
+  }));
+  sheet(site.name, ...options);
+}
+
+function addSheet() {
+  const templates = presets.filter(p => !data.sites.some(s => origin(s.url) === origin(p.url)));
+  if (!templates.length) return edit();
+  const choices = templates.map(p => {
+    const pick = button('', 'template', () => {
+      data.sites.push(newSite(p));
+      persist();
+      closeSheet();
+      render();
+      toast('已添加' + p.name);
+    });
+    const description = needsRelogin(p) ? '重新登录' : p.name === 'freegg' ? '访问仪表盘' : '签到页';
+    pick.append(...identity(p, new URL(p.url).hostname + ' · ' + description), icon('plus'));
+    return pick;
+  });
+  sheet('添加站点', ...choices, button('自定义站点', 'primary', () => edit()));
+}
+function edit(site) {
+  function field(title, value, placeholder, maxLength) {
+    const label = node('label', '', title);
+    const input = node('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.maxLength = maxLength;
+    input.value = value || '';
+    input.placeholder = placeholder;
+    label.append(input);
+    return { input, label };
+  }
+  const name = field('站点名称', site && site.name, '例如 星驰公益', 24);
+  const link = field('签到页地址', site && site.url, 'https://example.com/checkin', 1500);
+  link.input.inputMode = 'url';
+  const buttonText = field('签到按钮文字（可选）', site && site.label, '留空自动识别，例如「立即签到」', 48);
+  const error = node('p', 'error');
+  const save = () => {
+    const title = name.input.value.trim();
+    if (!title) return error.textContent = '请输入站点名称';
+    let url;
+    try {
+      const raw = link.input.value.trim();
+      url = new URL(canonicalLink(new URL(raw.includes('://') ? raw : 'https://' + raw)));
+      if (url.protocol !== 'https:' || url.username || url.password || url.hostname === 'appassets.androidplatform.net' ||
+          url.search || url.hash.includes('?') || url.href.length > 1500) throw new Error();
+    } catch (_) {
+      error.textContent = '请填写 HTTPS 签到页地址，去掉账号信息和查询参数';
+      return;
+    }
+    if (data.sites.some(s => s !== site && origin(s.url) === url.origin)) {
+      error.textContent = '该站点已添加，可在站点列表中编辑';
+      return;
+    }
+    const label = buttonText.input.value.trim();
+    const values = { name: title, url: url.href, label };
+    if (site) {
+      if (!agentEntry(values) && !forgetAgent(site)) return;
+      if (site.url !== url.href) {
+        delete site.balance;
+        delete site.balanceIssue;
+        Object.assign(site, newSite({ outcome: '', submittedDay: '', lastDay: '', outcomeVia: '', via: '' }));
+      }
+      Object.assign(site, values);
+    } else {
+      data.sites.push(newSite(values));
+    }
+    persist();
+    closeSheet();
+    render();
+  };
+  sheet(site ? '编辑站点' : '自定义站点', name.label, link.label, buttonText.label,
+    node('p', 'help', site && agentEntry(site) && agent !== 'off' ? '更改网址或指定按钮文字会删除本机保存的重登信息。' :
+      '请填写登录后的签到页。指定文字时，只点击与之完全相同的按钮。'),
+    error, button('保存', 'primary', save));
+}
+
+function resultSheet() {
+  const pending = data.sites.filter(s => !complete(s));
+  const finished = data.sites.filter(complete);
+  const actionLabels = {
+    login: '登录并签到', verify: '验证并继续', needsRelogin: '去重登', accountError: '手动登录', loginUnknown: '去核对',
+    unconfirmed: '核对结果', ready: '去签到', full: '去查看', disabled: '去查看'
+  };
+  const interactive = pending.filter(site => requiresLogin(statusFor(site)));
+  const rows = [];
+  if (pending.length) {
+    rows.push(node('h3', 'result-title', '待处理　' + pending.length));
+    for (const site of pending) {
+      const status = statusFor(site);
+      const row = button('', 'template result-row', () => run([site], requiresLogin(status) ? 'assist' : 'review'));
+      let action = actionLabels[status] || '打开网页';
+      if (status === 'login' && new URL(site.url).hostname === 'freegg.app') action = '去登录';
+      if (needsRelogin(site) && status === 'verify') action = '去验证';
+      if (awaitingReceipt(site) && requiresLogin(status)) action = status === 'login' ? '登录后核对' : '验证后核对';
+      row.append(...identity(site, labels[status]), node('span', 'result-action', action));
+      rows.push(row);
+      if (agentEntry(site) && ['off', 'blocked'].includes(agent) && window.Shiqian.configureAgent) {
+        rows.push(button(agent === 'off' ? '开启 AgentRouter 自动重登' : '更新 AgentRouter 重登账号', 'option account', configureAgent));
+      }
+    }
+    if (interactive.length > 1) {
+      rows.push(button('依次处理登录与验证（' + interactive.length + '）', 'primary', () => run(interactive, 'assist')));
+    }
+  }
+  if (finished.length) {
+    rows.push(node('h3', 'result-title', '已处理　' + finished.length));
+    for (const site of finished) {
+      const row = node('div', 'history-line resolved');
+      row.append(icon('tick'), node('strong', '', site.name), node('span', 'good', receipt(site.outcome, site.outcomeVia)));
+      rows.push(row);
+    }
+  }
+  sheet('签到结果', ...rows);
+}
+
+function run(sites, mode) {
+  if (job || !sites.length) return;
+  closeSheet();
+  $('toast').hidden = true;
+  if (!window.Shiqian) return toast('请在拾签安卓应用内打开站点');
+  const silent = mode === 'batch' || mode === 'auto';
+  if (silent) {
+    data.batchDay = dayKey();
+    persist();
+  }
+  agent = accountState();
+  const queue = sites.filter(s => !silent || ((!needsRelogin(s) || canRelogin(s)) &&
+    !awaitingReceipt(s) && statusFor(s) !== 'limited'));
+  job = { queue, mode, total: queue.length, active: new Map(), periods: new Map(),
+    limit: silent || mode === 'balance' ? 3 : 1 };
+  next();
+}
+
+function next() {
+  if (!job) return;
+  while (job.queue.length && job.active.size < job.limit) {
+    const site = job.queue.shift();
+    const id = nextRequest++;
+    job.active.set(id, site);
+    job.periods.set(id, periodKey(site));
+    try {
+      window.Shiqian.start(JSON.stringify({
+        id, mode: job.mode, url: site.url, label: site.label, name: site.name,
+        autoLogin: ['batch', 'auto'].includes(job.mode) && canRelogin(site),
+        checkOnly: balanceMode(job.mode) || awaitingReceipt(site)
+      }));
+    } catch (_) {
+      job.active.delete(id);
+      if (balanceMode(job.mode)) { saveBalance(site, null, 'network'); persist(); }
+      else record(site, 'failed');
+      if (job.mode === 'single') toast('站点打开失败，请重试');
+    }
+  }
+  if (job.active.size) return render();
+  const mode = job.mode;
+  job = null;
+  render();
+  if (balanceMode(mode)) balanceSheet();
+  else if (mode !== 'single') resultSheet();
+}
+
+window.stopRun = function () {
+  if (!job) return;
+  const stopped = job;
+  job = null;
+  window.Shiqian.cancel();
+  agent = accountState();
+  if (balanceMode(stopped.mode)) {
+    render();
+    balanceSheet();
+    return;
+  }
+  for (const site of stopped.active.values()) {
+    if (awaitingReceipt(site) && !requiresLogin(statusFor(site))) record(site, 'unconfirmed', site.via);
+  }
+  render();
+  if (stopped.mode === 'assist' || stopped.mode === 'review') resultSheet();
+  else toast('已停止签到');
+};
+window.siteSubmitted = function (id, via) {
+  if (!job || !job.active.has(id) || balanceMode(job.mode)) return false;
+  const site = job.active.get(id);
+  if (awaitingReceipt(site) || (job.periods && job.periods.get(id) !== periodKey(site))) return false;
+  site.submittedDay = periodKey(site);
+  site.via = via || '';
+  site.last = 'unconfirmed';
+  site.lastDay = site.submittedDay;
+  const saved = persist();
+  render();
+  return saved;
+};
+window.siteConfirmed = function (id, result, method) {
+  if (!job || !job.active.has(id) || balanceMode(job.mode) || !['done', 'full', 'visited'].includes(result)) return;
+  const site = job.active.get(id);
+  if (job.periods && job.periods.get(id) !== periodKey(site)) return;
+  record(site, result, method || '');
+  render();
+};
+window.siteResult = function (id, result, method, snapshot) {
+  if (!job || !job.active.has(id)) return;
+  if (result === 'cancel') return stopRun();
+  const site = job.active.get(id);
+  job.active.delete(id);
+  if (balanceMode(job.mode)) {
+    saveBalance(site, snapshot, result);
+    persist();
+    next();
+    return;
+  }
+  if (snapshot || (['done', 'full', 'visited', 'login'].includes(result) && method !== 'agent')) {
+    saveBalance(site, snapshot, result);
+    persist();
+  }
+  if (job.periods && job.periods.get(id) !== periodKey(site)) {
+    next();
+    return;
+  }
+  if (agentEntry(site)) agent = accountState();
+  const via = ['api', 'web', 'agent'].includes(method) ? method : awaitingReceipt(site) ? site.via : '';
+  if (result !== 'skip' && !Object.prototype.hasOwnProperty.call(labels, result)) result = 'failed';
+  if (result === 'skip' && awaitingReceipt(site) && !requiresLogin(statusFor(site))) result = 'unconfirmed';
+  if (result !== 'skip') {
+    record(site, result, via);
+    if (job.mode === 'single') toast(site.name + ' · ' + receipt(result, via));
+  }
+  next();
+};
+function autoRun() {
+  if (!data.auto || job || !$('shade').hidden) return;
+  const regular = data.lastAuto !== dayKey();
+  const flowDue = data.lastFlowAuto !== periodKey(flowPreset);
+  if (!regular && !flowDue) return;
+  data.lastAuto = dayKey();
+  data.lastFlowAuto = periodKey(flowPreset);
+  persist();
+  const available = data.sites.filter(s => (flowEntry(s) ? flowDue : regular) &&
+    !complete(s) && (canRelogin(s) || (s.joined && !needsRelogin(s) &&
+    !['login', 'verify', 'unconfirmed', 'limited'].includes(statusFor(s)))));
+  if (available.length) run(available, 'auto');
+  else if (data.sites.some(s => !complete(s))) {
+    data.batchDay = dayKey();
+    persist();
+    render();
+  }
+}
+function refreshClock() {
+  if (dayKey() !== displayedDay || periodKey(flowPreset) !== displayedPeriod) render();
+}
+window.onForeground = function () {
+  agent = accountState();
+  refreshClock();
+  autoRun();
+};
+$('batch').onclick = () => {
+  if (!data.sites.length) return addSheet();
+  const todo = data.sites.filter(s => !complete(s));
+  if (!todo.length) return historySheet(dayKey());
+  run(todo, 'batch');
+};
+$('history').onclick = () => historySheet();
+$('balances').onclick = balanceSheet;
+$('add').onclick = addSheet;
+$('auto').onchange = () => {
+  data.auto = $('auto').checked;
+  data.lastAuto = dayKey();
+  data.lastFlowAuto = periodKey(flowPreset);
+  persist();
+  toast(data.auto ? '明天首次打开时开始自动签到' : '已关闭首开签到');
+};
+$('results').onclick = resultSheet;
+$('cancel').onclick = stopRun;
+$('close').onclick = closeSheet;
+$('shade').onclick = event => { if (event.target === $('shade')) closeSheet(); };
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeSheet(); });
+setInterval(refreshClock, 30000);
+render();
+autoRun();

@@ -1,0 +1,208 @@
+const assert = require('node:assert/strict');
+const { before, after, test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const runtime = path.join(require('node:os').homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node');
+const { chromium } = require(require.resolve('playwright', { paths: [__dirname, runtime] }));
+const inspect = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/checkin.js'), 'utf8');
+const star = 'https://xingchiapi.com/dashboard';
+const casa = 'https://apikey.casa/redeem';
+const other = 'https://example.test/checkin/';
+let browser, page;
+
+before(async () => {
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  page = await browser.newPage({ serviceWorkers: 'block' });
+  // All URLs, including the two real route names, resolve to local test fixtures only.
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.context().setOffline(true);
+});
+after(async () => { await browser?.close(); });
+
+async function render(url, html) {
+  await page.goto(url);
+  await page.evaluate(content => {
+    document.body.innerHTML = content;
+    window.clicked = [];
+    document.onclick = event => {
+      event.preventDefault();
+      window.clicked.push(event.target.id);
+    };
+  }, html);
+}
+
+async function check(target, expected, click = true, custom = '') {
+  const args = JSON.stringify([target, custom, click]);
+  const count = await page.evaluate(() => window.clicked.length);
+  assert.equal(await page.evaluate(inspect + '(...' + args + ')'), expected);
+  assert.equal(await page.evaluate(() => window.clicked.length), count + Number(expected === 'clicked'));
+}
+
+test('星驰只点击每日签到卡片里的金额按钮，交给调用者禁止重复点击', async () => {
+  await render(star, '<div class="card"><p>每日签到</p><p>今天还没签到，点一下领 1,000.5 额度</p>' +
+    '<button id="claim"><span>签到领 1,000.5</span></button></div>' +
+    '<div class="card"><p>累计签到 3 次</p><button>签到领 888</button></div>');
+  await check(star, 'ready', false);
+  await check(star, 'clicked');
+  await check(star, 'ready', false);
+  assert.deepEqual(await page.evaluate(() => window.clicked), ['claim']);
+  await page.evaluate(() => { document.getElementById('claim').textContent = '今日已签到'; });
+  await check(star, 'done', false);
+});
+
+test('星驰英文界面、进度和成功提示', async () => {
+  await render(star, '<div class="card"><p>Daily Check-in</p><button>Check in for 5</button></div>');
+  await check(star, 'clicked');
+  await page.evaluate(() => { document.querySelector('button').textContent = 'Claiming…'; });
+  await check(star, 'wait', false);
+  await page.evaluate(() => { document.querySelector('button').textContent = 'Claimed today'; });
+  await check(star, 'done', false);
+  await render(star, '<div class="card"><p>每日签到</p><button>签到领 5</button></div>' +
+    '<div role="status">签到成功，到账 5 额度</div>');
+  await check(star, 'done');
+});
+
+test('casa 加载、提交、已签、未开放与提交失败', async () => {
+  for (const [content, result] of [
+    ['<button disabled>立即签到</button>', 'wait'],
+    ['<button>立即签到</button>', 'clicked'],
+    ['<button disabled>今日已签到</button>', 'done'],
+    ['<button disabled>签到暂未开启</button>', 'disabled'],
+    ['<p role="alert">签到未完成，请刷新页面后重试。</p>', 'failed'],
+    ['<p role="alert">签到成功，余额刷新失败，请刷新页面。</p>', 'done'],
+  ]) {
+    await render(casa, '<div class="card"><h2>每日签到</h2><p>今日奖励：$5</p>' + content + '</div><button>立即兑换</button>');
+    await check(casa, result);
+  }
+});
+
+test('限制 HTTPS 同源、同路径、同查询参数和同路由片段', async () => {
+  await render(other, '<button>签到</button>');
+  for (const url of ['bad url', star, other + 'history', other + '?other=1', other + '#/account', other.replace('https:', 'http:')]) {
+    await check(url, 'wait');
+  }
+  await render(star, '<button>签到领 5</button>');
+  await check(star, 'wait');
+  await render(casa, '<div class="card"><h2>兑换码</h2><button>立即签到</button></div>');
+  await check(casa, 'wait');
+});
+
+test('登录与人机验证优先交回本人操作', async () => {
+  await render('https://apikey.casa/login?redirect=/redeem', '<button>立即签到</button>');
+  await check(casa, 'login');
+  await render(other + '#/login?redirect=/checkin', '<button>签到</button>');
+  await check(other, 'login');
+  await render(other, '<input type="password"><button>立即签到</button>');
+  await check(other, 'login');
+  await render(other, '<h2>请完成人机验证</h2><button>立即签到</button>');
+  await check(other, 'verify');
+});
+
+test('不把隐藏旧提示、累计签到或奖励说明算成当日成功', async () => {
+  await render(other, '<div style="opacity:0">签到成功</div><div aria-hidden="true">签到未完成</div>' +
+    '<p>累计签到 9 天</p><p>签到成功后获得 3 积分</p><button>签到</button>');
+  await check(other, 'ready', false);
+  await render(star, '<div class="card"><p>每日签到</p><button>签到领额度</button></div>' +
+    '<div class="card"><p>今日已签到</p></div>');
+  await check(star, 'wait');
+  await render(other, '<table><tr><td>昨天</td><td>签到成功</td></tr></table><button>立即签到</button>');
+  await check(other, 'ready', false);
+});
+
+const omni = 'https://sub.omniai.cc/custom/daily-checkin';
+const openMinds = 'https://openminds.one/custom/claim';
+async function renderPanel(route, innerPath, html) {
+  await render(route, '<iframe class="custom-embed-frame" src="' + innerPath + '"></iframe>');
+  const url = new URL(innerPath, route).href;
+  const frame = page.frames().find(f => f.url() === url) || await page.waitForEvent('framenavigated', {
+    predicate: f => f.url() === url, timeout: 2500
+  });
+  await frame.waitForLoadState();
+  await frame.evaluate(markup => {
+    document.body.innerHTML = markup;
+    document.onclick = e => { e.preventDefault(); parent.clicked.push(e.target.id); };
+  }, html);
+  return frame;
+}
+
+test('OmniAI 从同源签到面板确认当天状态，只操作领取按钮', async () => {
+  const html = '<span>本月已领取</span><b>已签到</b><button>昨天</button>' +
+    '<div id="rewardLabel">今日可领取</div><button id="claim">立即签到 · 领取 $388</button>' +
+    '<div id="message" class="success"></div><a id="login" hidden>前往登录</a>';
+  const frame = await renderPanel(omni, '/checkin/', html);
+  await check(omni, 'ready', false);
+  await check(omni, 'clicked');
+  assert.deepEqual(await page.evaluate(() => window.clicked), ['claim']);
+  await frame.evaluate(() => {
+    document.querySelector('#claim').disabled = true;
+    document.querySelector('#message').textContent = '正在领取…';
+  });
+  await check(omni, 'wait');
+  await frame.evaluate(() => { document.querySelector('#claim').textContent = '今日已领取，明天再来'; });
+  await check(omni, 'done');
+  await renderPanel(omni, '/other/', html);
+  await check(omni, 'wait');
+  await renderPanel(omni, 'https://example.test/checkin/', html);
+  await check(omni, 'wait');
+});
+
+test('OpenMinds 余额满、已领、暂停、失败和可领有独立结果，避开邀请奖励', async () => {
+  const frame = await renderPanel(openMinds, '/claim/', '<div id="avail">余额已满</div>' +
+    '<button id="b1" disabled>用掉一些再来领</button><div id="m1"></div><button id="b2">领取邀请奖励</button>');
+  await check(openMinds, 'full');
+  for (const [state, action, disabled, message, result] of [
+    ['今天已领 $50.00', '明天再来', true, '', 'done'],
+    ['暂停中', '领取', true, '', 'disabled'],
+    ['可领 $50.00', '领取', true, '领取中…', 'wait'],
+    ['可领 $50.00', '领取', false, '<span class="bad">登录已过期，请重新登录</span>', 'login'],
+    ['可领 $50.00', '领取', false, '<span class="bad">服务暂不可用</span>', 'failed'],
+    ['可领 $50.00', '领取', false, '', 'clicked'],
+    ['可领 $50.00', '领取', true, '已到账 $50.00，可以在「兑换记录」里看到', 'done']
+  ]) {
+    await frame.evaluate(([state, action, disabled, message]) => {
+      document.querySelector('#avail').textContent = state;
+      document.querySelector('#b1').textContent = action;
+      document.querySelector('#b1').disabled = disabled;
+      document.querySelector('#m1').innerHTML = message;
+    }, [state, action, disabled, message]);
+    await check(openMinds, result);
+  }
+  assert.deepEqual(await page.evaluate(() => window.clicked), ['b1']);
+});
+
+test('freegg 仅确认已进入个人仪表盘，AgentRouter 交由用户重登', async () => {
+  const gg = 'https://freegg.app/dashboard/';
+  await render('https://freegg.app/sign-in', '<button>登录</button>');
+  await check(gg, 'login');
+  await render(gg + 'overview', '<h1>用量概览</h1><button>立即签到</button>');
+  await check(gg, 'wait');
+  await page.evaluate(() => { document.body.innerHTML += '<div>剩余额度</div>'; });
+  await check(gg, 'visited');
+  await render('https://agentrouter.org/', '<button>登录</button><button>签到</button>');
+  await check('https://agentrouter.org/login', 'wait');
+});
+
+test('通用按钮可用性与歧义检查', async () => {
+  for (const html of [
+    '<div hidden><button>签到</button></div>',
+    '<div style="opacity:0"><button>签到</button></div>',
+    '<button aria-disabled="true">每日签到</button>',
+    '<button>签到</button><button>立即签到</button>',
+    '<a role="button" href="/buy">签到</a>',
+    '<form action="https://elsewhere.test/"><button>签到</button></form>',
+    '<div role="dialog">其他操作</div><button>签到</button>',
+  ]) {
+    await render(other, html);
+    await check(other, 'wait');
+  }
+  await render(other, '<p>签到成功后可获积分</p><button hidden>签到</button><button>立即签到</button>');
+  await check(other, 'clicked');
+});
+
+test('自定义文字只按字面匹配，不触发登录或付款', async () => {
+  await render(other, '<button>领每日积分</button><button>登录</button><button>充值购买</button><button>签到</button><button>提交</button>');
+  for (const label of ['领每日', 'button', '登录', '充值购买', '提交', '");window.clicked.push("bad");//']) {
+    await check(other, 'wait', true, label);
+  }
+  await check(other, 'clicked', true, '领每日积分');
+});

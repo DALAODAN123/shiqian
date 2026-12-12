@@ -1,0 +1,7 @@
+.local/
+.android-repository.xml
+dist/
+base.apk
+*.jks
+*.p12
+*.keystore
