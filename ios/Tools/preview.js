@@ -92,7 +92,7 @@
   window.previewAction = function(action) {
     if(!overlay.hidden||!document.querySelector('#running').hidden)return;
     window.closeSheet();
-    const key={balance:'balances',history:'history',batch:'batch',results:'results'}[action];
+    const key={ai:'aiCenter',balance:'balances',history:'history',batch:'batch',results:'results'}[action];
     if(key)document.getElementById(key).click();
   };
 })

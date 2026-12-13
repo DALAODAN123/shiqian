@@ -13,7 +13,7 @@ ditto "$work/device/Build/Products/Release-iphoneos/Shiqian.app" "$app"
 test -f "$app/Web/ios.js"
 test -f "$app/assets/studio.js"
 test ! -e "$app/embedded.mobileprovision"
-lipo -verify_arch arm64 "$app/Shiqian"
+lipo "$app/Shiqian" -verify_arch arm64
 out="$PWD/dist/Shiqian-iOS-$version-beta.1-unsigned.ipa"
 (cd "$work" && /usr/bin/zip -qry "$work/test.ipa" Payload)
 cp "$work/test.ipa" "$out"
