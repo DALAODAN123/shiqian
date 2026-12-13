@@ -1,0 +1,11 @@
+/* The native view already sits inside the device's safe area. */
+:root { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color-scheme: light; }
+body { -webkit-touch-callout:none; }
+input[type="text"] { font-size:16px; -webkit-user-select:text; user-select:text; }
+#body { overscroll-behavior:contain; }
+#shade { backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); }
+.sheet { padding-bottom:8px; }
+button { position:relative; }
+button.badge::after, .agent-tools button::after, .balance-setup::after { content:""; position:absolute; inset:-4px 0; }
+.sheet button:focus-visible { outline:2px solid #27725f; }
+@media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }

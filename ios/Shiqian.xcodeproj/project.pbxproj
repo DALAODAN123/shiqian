@@ -1,0 +1,48 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		ABCD00000000000000000022 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Shiqian/SQStudio.m"; sourceTree = "<group>"; };
+		ABCD00000000000000000052 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000022; };
+		ABCD00000000000000000001 = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 1600; }; buildConfigurationList = ABCD00000000000000000090; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = ("zh-Hans", en, Base, ); mainGroup = ABCD00000000000000000002; productRefGroup = ABCD00000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (ABCD00000000000000000004, ); };
+		ABCD00000000000000000002 = {isa = PBXGroup; children = (ABCD00000000000000000010, ABCD00000000000000000011, ABCD00000000000000000022, ABCD00000000000000000012, ABCD00000000000000000013, ABCD00000000000000000014, ABCD00000000000000000015, ABCD00000000000000000016, ABCD00000000000000000017, ABCD00000000000000000005, ABCD00000000000000000003, ); sourceTree = "<group>"; };
+		ABCD00000000000000000003 = {isa = PBXGroup; children = (ABCD00000000000000000006, ); name = Products; sourceTree = "<group>"; };
+		ABCD00000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = ABCD00000000000000000091; buildPhases = (ABCD00000000000000000007, ABCD00000000000000000008, ABCD00000000000000000009, ); buildRules = (); dependencies = (); name = Shiqian; productName = Shiqian; productReference = ABCD00000000000000000006; productType = "com.apple.product-type.application"; };
+		ABCD00000000000000000005 = {isa = PBXGroup; children = (ABCD00000000000000000018, ABCD00000000000000000019, ABCD00000000000000000020, ABCD00000000000000000021, ); name = Frameworks; sourceTree = "<group>"; };
+		ABCD00000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shiqian.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABCD00000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (ABCD00000000000000000040, ABCD00000000000000000041, ABCD00000000000000000052, ); runOnlyForDeploymentPostprocessing = 0; };
+		ABCD00000000000000000040 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000010; };
+		ABCD00000000000000000041 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000011; };
+		ABCD00000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (ABCD00000000000000000048, ABCD00000000000000000049, ABCD00000000000000000050, ABCD00000000000000000051, ); runOnlyForDeploymentPostprocessing = 0; };
+		ABCD00000000000000000048 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000018; };
+		ABCD00000000000000000049 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000019; };
+		ABCD00000000000000000050 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000020; };
+		ABCD00000000000000000051 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000021; };
+		ABCD00000000000000000009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (ABCD00000000000000000044, ABCD00000000000000000045, ABCD00000000000000000046, ABCD00000000000000000047, ); runOnlyForDeploymentPostprocessing = 0; };
+		ABCD00000000000000000044 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000014; };
+		ABCD00000000000000000045 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000015; };
+		ABCD00000000000000000046 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000016; };
+		ABCD00000000000000000047 = {isa = PBXBuildFile; fileRef = ABCD00000000000000000017; };
+		ABCD00000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Shiqian/main.m"; sourceTree = "<group>"; };
+		ABCD00000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Shiqian/SQAccount.m"; sourceTree = "<group>"; };
+		ABCD00000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Shiqian/SQApp.h"; sourceTree = "<group>"; };
+		ABCD00000000000000000013 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Shiqian/Info.plist"; sourceTree = "<group>"; };
+		ABCD00000000000000000014 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "Shiqian/PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
+		ABCD00000000000000000015 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		ABCD00000000000000000016 = {isa = PBXFileReference; lastKnownFileType = folder; path = "Web"; sourceTree = "<group>"; };
+		ABCD00000000000000000017 = {isa = PBXFileReference; lastKnownFileType = folder; path = "../app/src/main/assets"; sourceTree = "<group>"; };
+		ABCD00000000000000000018 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		ABCD00000000000000000019 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		ABCD00000000000000000020 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		ABCD00000000000000000021 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		ABCD00000000000000000092 = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CLANG_ENABLE_OBJC_WEAK = YES; GCC_C_LANGUAGE_STANDARD = gnu17; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; GCC_OPTIMIZATION_LEVEL = 0; DEBUG_INFORMATION_FORMAT = dwarf; }; name = Debug; };
+		ABCD00000000000000000093 = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CLANG_ENABLE_OBJC_WEAK = YES; GCC_C_LANGUAGE_STANDARD = gnu17; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; GCC_OPTIMIZATION_LEVEL = s; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; name = Release; };
+		ABCD00000000000000000090 = {isa = XCConfigurationList; buildConfigurations = (ABCD00000000000000000092, ABCD00000000000000000093, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		ABCD00000000000000000094 = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Shiqian/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = cn.shijian.shiqian; PRODUCT_NAME = Shiqian; TARGETED_DEVICE_FAMILY = 1; SUPPORTS_MACCATALYST = NO; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; GCC_OPTIMIZATION_LEVEL = 0; DEBUG_INFORMATION_FORMAT = dwarf; }; name = Debug; };
+		ABCD00000000000000000095 = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Shiqian/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = cn.shijian.shiqian; PRODUCT_NAME = Shiqian; TARGETED_DEVICE_FAMILY = 1; SUPPORTS_MACCATALYST = NO; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; GCC_OPTIMIZATION_LEVEL = s; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; name = Release; };
+		ABCD00000000000000000091 = {isa = XCConfigurationList; buildConfigurations = (ABCD00000000000000000094, ABCD00000000000000000095, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = ABCD00000000000000000001;
+}

@@ -1,0 +1,9 @@
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.mobileprovision
+*.p8
+*.cer
+.DS_Store
+Tests/.fixtures-*/
+__pycache__/

@@ -148,6 +148,7 @@ window.Studio = (() => {
   });
   let db;
   async function history(id, entry) {
+    if (window.Shiqian && Shiqian.aiHistory) return Shiqian.aiHistory(id, entry);
     if (!db) db = database();
     const connection = await db;
     return new Promise((resolve, reject) => {
