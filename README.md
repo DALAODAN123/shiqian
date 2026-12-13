@@ -4,6 +4,12 @@
 
 从本仓库 1.3.2 升级时，请手动覆盖安装一次，保留原来的应用数据。其他来源的同名安装包可能使用不同签名。应用标识为 `cn.shijian.shiqian`，版本号为 8，最低 Android 7.0，使用手机的 Android System WebView。应用声明联网、请求安装应用和符合系统条件时自动更新自身的权限。
 
+## iPhone 测试版
+
+[拾签 iOS 1.4.1 Beta 1](https://github.com/DALAODAN123/shiqian/releases/tag/ios-v1.4.1-beta.1) · [离线交互预览](https://github.com/DALAODAN123/shiqian/releases/download/ios-v1.4.1-beta.1/Shiqian-iOS-preview.html) · [构建与测试说明](ios/README.md)
+
+适配 iOS 16 及以上版本。支持七站签到、额度查询、AgentRouter 多账号和 AI 批量测试。iOS 版只检查测试版更新，需手动签名安装。**IPA 未签名，暂未在真实 iPhone 上验证**。电脑上可以下载 HTML 预览，用模拟数据试用。欢迎提交真机反馈和 PR。
+
 ## 贡献者
 
 <a href="https://github.com/sstxww"><img src="https://avatars.githubusercontent.com/u/131292011?v=4" alt="sstxww" width="48" height="48"></a>
@@ -12,7 +18,7 @@
 
 欢迎提交 [Issue](https://github.com/DALAODAN123/shiqian/issues) 和 [Pull Request](https://github.com/DALAODAN123/shiqian/pulls)。反馈时请注明版本、系统、站点和复现步骤，遮住账号、令牌和 API Key。请勿提交签名文件或个人登录数据。
 
-## 版本更新
+## 安卓版本更新
 
 在首页向下滑，点「每日首开签到」下方的「版本更新」。
 
@@ -127,7 +133,7 @@ node --test tests/checkin.spec.cjs tests/dashboard.spec.cjs tests/direct.spec.cj
 
 测试依赖 Node.js、Playwright 和 Chrome。升级时请保留本机 .local/signing 文件夹，后续版本需要用相同签名覆盖安装。仅将 dist 中的 APK 传到手机。
 
-贡献者在 PR #2 报告原始改动通过 64 组 Chrome 离线测试和 85 项 Android 14 离线检查。另在 Android 14 模拟器使用独立签名的测试应用和模拟发布数据，验证安装授权、取消重试、手动确认更新及开启自动安装后重启应用自行更新。
+本仓库的 1.4.1 通过 64 组 Chrome 离线测试和 87 项 Android 14 离线检查。从 1.3.2 覆盖升级后，手动签到进度保留。贡献者在 PR #2 中还报告，在 Android 14 模拟器使用独立签名的测试应用和模拟发布数据，验证安装授权、取消重试、手动确认更新及开启自动安装后重启应用自行更新。
 
 1.4.0 通过 62 组 Chrome 离线测试和 64 项 Android 14 离线检查。测试覆盖账号与额度归属、模型选择与模板保存、并发和取消、重试、100 条历史上限、Keystore、模拟 HTTPS 请求、密钥回显保护和重定向拦截。模拟器由 1.3.2 覆盖安装 1.4.0 后保留了手动记录和首页进度。未使用真实 OAuth 账号或付费 API 验证。
 
