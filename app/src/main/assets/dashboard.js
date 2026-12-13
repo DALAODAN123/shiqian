@@ -57,6 +57,10 @@ const requiresLogin = result => ['login', 'verify', 'needsRelogin', 'accountErro
 // Android 1.4.2 exposes masked, per-account state. iOS and older builds
 // continue using the original single-account bridge.
 const multiAgent = Boolean(window.Shiqian && window.Shiqian.agentAccounts);
+const profileWindows = multiAgent && typeof window.Shiqian.isolatedAgentWeb === 'function';
+const webSupported = profileWindows && window.Shiqian.isolatedAgentWeb();
+const isolationHint = '当前 WebView 无法隔离账号，请更新 Android System WebView 后重试';
+const webAccounts = site => profileWindows && window.Studio ? Studio.webProfiles(site) : [];
 let bindings = [];
 let agent = 'off';
 let boundPage = '';
@@ -271,7 +275,7 @@ function render() {
   if (!total) list.append(node('p', 'empty', '添加常用站点后，就可以在这里签到'));
   data.sites.forEach(site => {
     const signed = complete(site);
-    const open = () => multiAgent && agentEntry(site) && enrolled(site) ? Studio.accounts(site) : run([site], 'single');
+    const open = () => multiAgent && agentEntry(site) && (enrolled(site) || webAccounts(site).length) ? Studio.accounts(site) : run([site], 'single');
     const row = node('div', 'item');
     const entry = button('', 'identity', open);
     const status = statusFor(site);
@@ -289,7 +293,13 @@ function render() {
     }
     if (flowEntry(site) && !needsHelp) detail = '北京时间 12:00 重置';
     entry.append(...identity(site, detail));
-    if (site.balance && balanceSupported(site) && !data.hideBalances) {
+    const wallets = webAccounts(site);
+    if (wallets.length && !data.hideBalances) {
+      const ready = wallets.filter(p => p.webConfirmed && p.balance && !p.balanceIssue);
+      const caption = node('span','quota-caption');
+      caption.append(node('b','',ready.length ? '额度已读 ' + ready.length + '/' + wallets.length : '请逐个登录查额'));
+      entry.querySelector('.copy').append(caption);
+    } else if (site.balance && balanceSupported(site) && !data.hideBalances) {
       const caption = node('span', 'quota-caption');
       caption.append(node('b', '', money(site.balance)), node('span', '', snapshotTime(site.balance)));
       entry.querySelector('.copy').append(caption);
@@ -317,7 +327,8 @@ function render() {
       const tools = node('div', 'agent-tools');
       const setup = button('自动重登设置', 'agent-setup', () => configureAgent(site));
       setup.prepend(icon('settings'));
-      const quota = button('查本站额度', 'agent-quota', () => run([site], 'balanceView'));
+      const quota = button(wallets.length ? '一键查额度' : '查本站额度', 'agent-quota',
+        () => run([site], wallets.length ? 'balance' : 'balanceView'));
       quota.prepend(icon('wallet'));
       setup.disabled = quota.disabled = Boolean(job);
       const profiles = button('多账号', 'agent-profiles', () => Studio.accounts(site));
@@ -423,16 +434,23 @@ function snapshotTime(snapshot) {
   return (dayKey(at) === dayKey() ? '' : (at.getUTCMonth() + 1) + '/' + at.getUTCDate() + ' ') +
     pad(at.getUTCHours()) + ':' + pad(at.getUTCMinutes());
 }
+function validBalance(value) {
+  return value && Number.isFinite(value.total) && Math.abs(value.total) < 1e12 &&
+    ['$', '¥', '￥', '额度'].includes(value.unit);
+}
+function balanceError(status) {
+  return ({login:'需网页登录', verify:'需本人验证', network:'连接失败', limited:'请求受限',
+    isolation:'窗口不可用，请更新 WebView'})[status] || '未读到额度';
+}
 function saveBalance(site, value, status) {
-  if (!balanceSupported(site)) return;
-  if (value && Number.isFinite(value.total) && Math.abs(value.total) < 1e12 &&
-      ['$', '¥', '￥', '额度'].includes(value.unit)) {
+  if (!balanceSupported(site) || webAccounts(site).length) return;
+  if (validBalance(value)) {
     site.balance = { total: value.total, unit: value.unit, at: Date.now() };
     if (site.url === 'https://openminds.one/custom/claim' && Number.isFinite(value.permanent) &&
         value.permanent >= 0 && value.permanent <= value.total) site.balance.permanent = value.permanent;
     site.balanceIssue = '';
   } else if (status !== 'skip') {
-    site.balanceIssue = ({ login: '需网页登录', verify: '需本人验证', network: '连接失败', limited: '请求受限' })[status] || '未读到额度';
+    site.balanceIssue = balanceError(status);
     if (status === 'login') delete site.balance;
   }
 }
@@ -448,6 +466,34 @@ function balanceSheet() {
   }));
   rows.push(top);
   for (const site of sites) {
+    const wallets = webAccounts(site);
+    if (wallets.length) {
+      const group = node('div','balance-info agent-wallets');
+      group.append(node('strong','',site.name+' · '+new URL(site.url).hostname),
+        button('多账号','balance-setup',()=>Studio.accounts(site)));
+      rows.push(group);
+      for (const p of wallets) {
+        const name = profileName(p);
+        const snapshot = p.webConfirmed && p.balance;
+        const row = node('div','balance-item profile-wallet');
+        const inspect = () => run([site],p.webConfirmed?'balance':'balanceView',p,true);
+        const entry = button('','balance-open',inspect);
+        const hint = !webSupported ? isolationHint : p.balanceIssue || (!p.webConfirmed ? '点此登录并核对账号' : '');
+        const detail = [hint, snapshot ? (hint?'上次 ':'') + snapshotTime(snapshot) : ''].filter(Boolean).join(' · ');
+        const [avatar,copy] = identity({url:site.url,name},detail);
+        const title = node('span','balance-line');
+        title.append(copy.firstChild,node('strong','balance-value',data.hideBalances?'••••':snapshot?money(snapshot):'—'));
+        copy.prepend(title);
+        entry.append(avatar,copy);
+        entry.setAttribute('aria-label','打开账号额度 '+name);
+        const refresh = button('','balance-refresh',inspect);
+        refresh.append(icon(p.webConfirmed?'refresh':'enter'));
+        refresh.setAttribute('aria-label',(p.webConfirmed?'刷新账号额度 ':'登录核对 ')+name);
+        row.append(entry,refresh);
+        rows.push(row);
+      }
+      continue;
+    }
     const snapshot = site.balance;
     const issue = site.balanceIssue;
     const interactive = ['需网页登录', '需本人验证'].includes(issue);
@@ -478,7 +524,8 @@ function balanceSheet() {
     rows.push(row);
   }
   if (!sites.some(agentEntry)) rows.push(button('添加 AgentRouter', 'option account', () => chooseAgent()));
-  rows.push(node('p', 'help', sites.some(needsRelogin) ?
+  rows.push(node('p','help',sites.some(s=>webAccounts(s).length) ?
+    'AgentRouter 每个账号使用独立窗口。首次点账号登录并核对，之后可一起刷新。' : sites.some(needsRelogin) ?
     'AgentRouter 查的是网页账号。首次请点站名登录，再点「刷新额度」。' : '点站名打开网页，点右侧图标单独刷新。'));
   if (sites.length) {
     const actions = node('div', 'balance-dock');
@@ -513,11 +560,15 @@ function configureAgent(site) {
   if (page && !job) window.Shiqian.configureAgent(page);
 }
 function forgetAgent(site) {
-  if (!enrolled(site)) return true;
+  if (!enrolled(site)) {
+    if (profileWindows && agentEntry(site)) Studio.resetPage(site);
+    return true;
+  }
   if (!window.Shiqian.forgetAgent(agentPage(site))) {
     toast('删除自动重登信息失败，请重试');
     return false;
   }
+  if (profileWindows) Studio.resetPage(site);
   syncAccount();
   if (multiAgent) Studio.syncVault();
   return true;
@@ -753,8 +804,13 @@ function resultSheet() {
 function needsAssistance(p) {
   return pendingProfile(p) && requiresLogin(profileStatus(p));
 }
-function run(sites, mode, profile = null) {
+function run(sites, mode, profile = null, fromBalances = false) {
   if (job || !sites.length) return;
+  if (profileWindows && profile && (!webSupported || profile.retired || !profile.webId))
+    return toast(!webSupported ? isolationHint : '账号窗口不可用，请重新打开账号列表');
+  if (profileWindows && !profile && sites.length === 1 && webAccounts(sites[0]).length &&
+      (['single','review','balanceView'].includes(mode) ||
+       (mode==='assist' && !profilesFor(sites[0]).some(needsAssistance)))) return Studio.accounts(sites[0]);
   closeSheet();
   $('toast').hidden = true;
   if (!window.Shiqian) return toast('请在拾签安卓应用内打开站点');
@@ -767,6 +823,13 @@ function run(sites, mode, profile = null) {
   if (multiAgent) Studio.syncVault();
   const queue = [], waiting = new Map();
   for (const site of sites) {
+    const wallets = webAccounts(site);
+    if (mode === 'balance' && wallets.length && !profile) {
+      const ready = wallets.filter(p => p.webConfirmed && webSupported);
+      waiting.set(site, ready);
+      queue.push(...ready.map(() => site));
+      continue;
+    }
     if (mode === 'assist' && !profile && multiAgent && agentEntry(site)) {
       const people = profilesFor(site).filter(needsAssistance);
       if (people.length) {
@@ -774,6 +837,7 @@ function run(sites, mode, profile = null) {
         queue.push(...people.map(() => site));
         continue;
       }
+      if (wallets.length) continue;
     }
     if (silent && (awaitingReceipt(site) || statusFor(site) === 'limited')) continue;
     if (silent && needsRelogin(site)) {
@@ -787,7 +851,7 @@ function run(sites, mode, profile = null) {
     }
     queue.push(site);
   }
-  job = { queue, mode, profile, waiting, people:new Map(), total: queue.length, active: new Map(), periods: new Map(),
+  job = { queue, mode, profile, fromBalances, waiting, people:new Map(), total: queue.length, active: new Map(), periods: new Map(),
     limit: silent || mode === 'balance' ? 3 : 1 };
   next();
 }
@@ -810,10 +874,16 @@ function next() {
     const display = person || job.profile;
     job.active.set(id, site);
     job.periods.set(id, periodKey(site));
+    const isolated = profileWindows && display && !automatic;
     try {
+      if (isolated && (!webSupported || !display.webId || display.page !== agentPage(site)))
+        throw new Error('Independent window unavailable');
+      if (isolated && job.mode !== 'balance' && !Studio.enteringWindow(display))
+        throw new Error('Account window changed');
       window.Shiqian.start(JSON.stringify({
         id, mode: job.mode, url: agentPage(site) || site.url, label: agentEntry(site) ? '' : site.label,
         name: display && !automatic ? profileName(display) + ' · ' + display.method : site.name,
+        webProfile: isolated ? display.webId : undefined,
         profileSlot: person && automatic ? person.slot : undefined,
         autoLogin: automatic && (multiAgent ? !!person : canRelogin(site)),
         checkOnly: balanceMode(job.mode) || awaitingReceipt(site)
@@ -821,17 +891,18 @@ function next() {
     } catch (_) {
       job.active.delete(id);
       job.people.delete(id);
-      if (person) Studio.recordLogin(person,site,'failed','agent');
-      if (balanceMode(job.mode)) { saveBalance(site, null, 'network'); persist(); }
+      if (person && automatic) Studio.recordLogin(person,site,'failed','agent');
+      if (isolated && balanceMode(job.mode)) Studio.updateReading(display,null,'isolation',false);
+      else if (balanceMode(job.mode)) { saveBalance(site, null, 'network'); persist(); }
       else record(site, 'failed',person ? 'agent' : '',person);
       if (job.mode === 'single') toast('站点打开失败，请重试');
     }
   }
   if (job.active.size) return render();
-  const { mode, profile, reading } = job;
+  const { mode, profile, reading, fromBalances } = job;
   job = null;
   render();
-  if (profile) Studio.finish(profile, reading);
+  if (profile) Studio.finish(profile, reading, fromBalances);
   else if (balanceMode(mode)) balanceSheet();
   else if (mode !== 'single') resultSheet();
 }
@@ -842,7 +913,7 @@ window.stopRun = function () {
   job = null;
   window.Shiqian.cancel();
   syncAccount();
-  if (stopped.profile) { render(); Studio.finish(stopped.profile); return; }
+  if (stopped.profile) { render(); Studio.finish(stopped.profile, null, stopped.fromBalances); return; }
   if (balanceMode(stopped.mode)) {
     render();
     balanceSheet();
@@ -884,7 +955,14 @@ window.siteResult = function (id, result, method, snapshot) {
   if (person && ['limited', 'needsRelogin'].includes(result) && job.waiting.has(site)) {
     job.queue = job.queue.filter(s => !job.waiting.has(s));
   }
+  if (result === 'isolation') toast(isolationHint);
   if (balanceMode(job.mode)) {
+    if (profileWindows && person) {
+      const reading = Studio.updateReading(person,snapshot,result,job.mode==='balanceView');
+      if (job.profile) job.reading = reading;
+      next();
+      return;
+    }
     saveBalance(site, snapshot, result);
     if (job.profile && result === 'balance' && !site.balanceIssue) job.reading = site.balance;
     persist();

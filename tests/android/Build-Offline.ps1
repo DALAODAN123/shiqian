@@ -17,5 +17,5 @@ if ($xml.Contains('android.permission.INTERNET') -or !$xml.Contains('cn.shijian.
 Copy-Item -LiteralPath "$PSScriptRoot/OfflineChecks.java" -Destination "$temp/app/src/main/java/cn/shijian/shiqian/"
 $sdk = "$root/.local/sdk"
 if (!(Test-Path -LiteralPath $sdk)) { $sdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
-& "$temp/build.ps1" -SdkRoot $sdk
+& "$temp/build.ps1" -SdkRoot $sdk -DependencyRoot "$root/.local/dependencies"
 Write-Output "Offline build: $temp"

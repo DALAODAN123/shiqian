@@ -55,6 +55,7 @@ public final class OfflineChecks extends Instrumentation {
                 home = (WebView) root.getChildAt(0);
             });
             await("typeof window.siteSubmitted === 'function' && window.Shiqian.agentState()==='off'", "dashboard");
+            testAgentWindows();
             testAccount(ctx);
             testResults();
             testUpdates(ctx);
@@ -76,6 +77,76 @@ public final class OfflineChecks extends Instrumentation {
             ViewGroup group = (ViewGroup)view;
             for (int i=0; i<group.getChildCount(); i++) edits(group.getChildAt(i), fields);
         }
+    }
+    private void testAgentWindows() throws Exception {
+        String a = UUID.randomUUID().toString().replace("-", "");
+        String b = UUID.randomUUID().toString().replace("-", "");
+        String first = AgentWindows.name(AgentAccount.PAGE,a);
+        String second = AgentWindows.name(AgentAccount.PAGE,b);
+        String other = AgentWindows.name(AgentAccount.ALT_PAGE,a);
+        check(!first.equals(second) && !first.equals(other), "web window keys differ");
+        for (String invalid : new String[]{"", "Default", "../shared", "legacy"}) {
+            try { AgentWindows.name(AgentAccount.PAGE,invalid); throw new AssertionError("invalid name accepted"); }
+            catch (IllegalArgumentException expected) { count++; }
+        }
+        check(activity.agentWindows.supported, "WebView MULTI_PROFILE required for isolation fixture");
+        check("true".equals(js("profileWindows && webSupported && typeof Shiqian.retireAgentWeb==='function'")),
+                "WebView supports the real dashboard profile bridge");
+        // Same offline HTTPS origin, fresh WebView for each step. Use only a synthetic
+        // balance marker, with no real site content, login credentials or network.
+        check("none".equals(marker(first,"11.25")), "first account fresh");
+        check("none".equals(marker(second,"22.50")), "B never inherits A");
+        String recoveredA=marker(first,"");
+        check("11.25".equals(recoveredA), "A persists after B: " + recoveredA);
+        check("22.50".equals(marker(second,"")), "B persists after A");
+        check("none".equals(marker(other,"")), "same slot other origin is isolated");
+        check("none".equals(marker(null,"")), "default window never receives A/B");
+        runOnMainSync(() -> {
+            activity.agentWindows.retire(AgentAccount.PAGE,a);
+            activity.agentWindows.retire(AgentAccount.PAGE,b);
+            activity.agentWindows.retire(AgentAccount.ALT_PAGE,a);
+        });
+    }
+    private String marker(String key,String value) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> answer = new AtomicReference<>("error");
+        AtomicReference<SitePanel> holder = new AtomicReference<>();
+        String function=(String)field("checkFunction");
+        runOnMainSync(() -> {
+            try {
+                SitePanel panel = new SitePanel(activity,77,function,"https://agentrouter.org/console/topup",
+                        "","Fixture","balanceView",key);
+                holder.set(panel);
+                root.addView(panel,0);
+                WebView web=(WebView)panel.getChildAt(2);
+                String doc="<!doctype html><body><b></b><script>const prev=localStorage.getItem('sample')||'none';"+
+                    "document.querySelector('b').textContent=prev;"+
+                    (value.isEmpty()?"":"localStorage.setItem('sample',"+JSONObject.quote(value)+");")+"</script>";
+                web.setWebViewClient(new WebViewClient() {
+                    @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                        return new WebResourceResponse("text/html","UTF-8",new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8)));
+                    }
+                    @Override public void onPageFinished(WebView v,String url) {
+                        v.evaluateJavascript("document.querySelector('b').textContent + '|' + localStorage.getItem('sample')", result -> {
+                            answer.set(result == null || result.length() < 2 ? "error" : result.substring(1,result.length()-1)); latch.countDown();
+                        });
+                    }
+                });
+                web.loadUrl("https://offline.example.invalid/");
+            } catch (RuntimeException | LinkageError e) {
+                answer.set(e.getClass().getSimpleName()); latch.countDown();
+            }
+        });
+        boolean loaded=latch.await(12,TimeUnit.SECONDS);
+        runOnMainSync(() -> {
+            SitePanel p=holder.get();
+            if (p!=null) { root.removeView(p); p.dispose(); }
+        });
+        if(!loaded) throw new AssertionError("profile marker timeout");
+        String[] markers = answer.get().split("[|]");
+        if (markers.length!=2 || (!value.isEmpty() && !value.equals(markers[1])))
+            throw new AssertionError("profile marker did not write " + answer.get());
+        return markers[0];
     }
     private void testAccount(Context ctx) throws Exception {
         AgentAccount account = new AgentAccount(ctx);

@@ -31,6 +31,7 @@ final class SitePanel extends LinearLayout {
     private static final int MUTED = Color.rgb(87, 103, 98);
     private final MainActivity activity;
     private final WebView web;
+    private final androidx.webkit.Profile profile;
     private final TextView address, hint, action;
     private final ProgressBar progress;
     private final String target, inspect;
@@ -49,6 +50,11 @@ final class SitePanel extends LinearLayout {
 
     SitePanel(MainActivity owner, int requestId, String script, String url, String label, String name,
               String mode) {
+        this(owner, requestId, script, url, label, name, mode, null);
+    }
+
+    SitePanel(MainActivity owner, int requestId, String script, String url, String label, String name,
+              String mode, String window) {
         super(owner);
         activity = owner;
         this.requestId = requestId;
@@ -62,6 +68,12 @@ final class SitePanel extends LinearLayout {
         batch = silent || "assist".equals(mode);
         resumeAfterLogin = "assist".equals(mode) && !relogin;
         web = new WebView(owner);
+        try {
+            profile = window == null ? null : owner.agentWindows.attach(web, window);
+        } catch (RuntimeException | LinkageError unavailable) {
+            web.destroy();
+            throw unavailable;
+        }
         hint = text(relogin ? "请在站点内退出原账号，再重新登录" :
                 "首次使用请在站点登录，完成后点下方按钮", 12, MUTED);
         inspect = script + "(" + JSONObject.quote(url) + "," + JSONObject.quote(label) + ",";
@@ -158,7 +170,7 @@ final class SitePanel extends LinearLayout {
         attempting = silent || balanceOnly;
         if (resumeAfterLogin) hint.setText("登录或验证后将自动继续签到");
         if (clicked) hint.setText("今天已提交过，正在核对结果");
-        if (balanceOnly) hint.setText("仅读取网页账户的剩余额度");
+        if (balanceOnly) hint.setText(profile == null ? "仅读取网页账户的剩余额度" : "独立窗口 · 请核对上方账号，首次需网页登录");
         updateButton();
         deadline = SystemClock.elapsedRealtime() + (balanceOnly ? 12500 : 20000);
         web.loadUrl(target);
@@ -450,6 +462,7 @@ final class SitePanel extends LinearLayout {
         disposed = true;
         schedule();
         web.stopLoading();
+        if (profile != null) profile.getCookieManager().flush();
         removeView(web);
         web.destroy();
     }

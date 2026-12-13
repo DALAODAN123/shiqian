@@ -1060,3 +1060,115 @@ test('两个需本人验证的账号在结果页依次打开，不会再提交�
   assert.equal((await calls(page)).filter(x=>x.autoLogin).length,3);
   assert.equal((await studioData(page)).profiles[3].status,'done');
 });
+
+async function separateWallets(t, supported=true) {
+  const page = await dashboard(t, 360);
+  await page.evaluate(url => {
+    data.sites = [data.sites[5]];
+    data.sites[0].balance={total:999,unit:'$',at:Date.now()};
+    persist();
+    const profiles=['A','B'].map((name,i)=>({
+      id: (i?'b':'a').repeat(32), name, page:url, method:'邮箱 / 用户名',
+      balance:{total:999,unit:'$',at:Date.now()},selected:true
+    }));
+    localStorage.setItem('shiqian.studio.v1',JSON.stringify({profiles,configs:[]}));
+  },original);
+  await page.addInitScript(support=>{
+    window.retired=[];
+    Object.assign(window.Shiqian,{
+      agentAccounts:()=> '[]',
+      isolatedAgentWeb:()=>support,
+      retireAgentWeb:(url,id)=>window.retired.push({url,id})
+    });
+  },supported);
+  await page.reload();
+  return page;
+}
+async function walletReply(page,total) {
+  await page.evaluate(total=>siteResult(pending.shift(),'balance','',{total,unit:'$'}),total);
+}
+async function linkWallet(page, index, total) {
+  await page.locator('.studio-card').nth(index).getByText('查额度',{exact:true}).click();
+  const task=(await calls(page)).at(-1);
+  assert.equal(task.mode,'balanceView');
+  assert.match(task.webProfile,/^[a-f0-9]{32}$/);
+  await walletReply(page,total);
+  await press(page,'确认保存到此账号');
+  return task.webProfile;
+}
+test('AgentRouter A、B 查额各用一个窗口，网页重登也使用对应窗口，刷新全部不串号', async t=>{
+  const page=await separateWallets(t);
+  await page.click('.agent-profiles');
+  assert.doesNotMatch(await page.locator('#body').innerText(),/999/);
+  const a=await linkWallet(page,0,12.5);
+  const b=await linkWallet(page,1,34);
+  assert.notEqual(a,b);
+  await page.reload();
+  await page.click('#balances');
+  const amounts=page.locator('.profile-wallet .balance-value');
+  assert.deepEqual(await amounts.allTextContents(),['$12.50','$34.00']);
+  await press(page,'刷新全部额度');
+  assert.equal((await calls(page)).at(-1).webProfile,a);
+  await walletReply(page,0);
+  assert.equal((await calls(page)).at(-1).webProfile,b);
+  await walletReply(page,66);
+  assert.deepEqual(await amounts.allTextContents(),['$0.00','$66.00']);
+  assert.ok((await calls(page)).every(r=>r.checkOnly&&!r.autoLogin&&r.mode==='balance'));
+  assert.equal(await page.evaluate(()=>data.sites[0].balance),undefined);
+  assert.equal(await page.evaluate(()=>data.history.length),0);
+  await press(page,'隐藏金额');
+  assert.deepEqual(await amounts.allTextContents(),['••••','••••']);
+  await page.click('#close');
+  await page.click('.agent-profiles');
+  await page.locator('.studio-card').nth(1).getByText('去重登').click();
+  assert.equal((await calls(page)).at(-1).webProfile,b);
+  await reply(page,'relogin');
+  const profiles=(await studioData(page)).profiles;
+  assert.equal(profiles[1].balance,undefined);
+  assert.equal(profiles[0].balance.total,0);
+});
+test('AgentRouter 一键查额跳过未核对窗口，过期不覆盖其他账号，重置只替换对应窗口',async t=>{
+  const page=await separateWallets(t);
+  await page.click('.agent-profiles');
+  const a=await linkWallet(page,0,123);
+  await page.locator('.studio-card').nth(1).getByText('查额度').click();
+  const b=(await calls(page)).at(-1).webProfile;
+  await walletReply(page,456);
+  await press(page,'暂不保存');
+  await press(page,'一键查额度');
+  assert.equal((await calls(page)).at(-1).webProfile,a);
+  await walletReply(page,158);
+  assert.equal((await calls(page)).length,3);
+  await page.click('#close');
+  await page.click('.agent-profiles');
+  assert.equal(await linkWallet(page,1,456),b);
+  await page.locator('.studio-card').nth(1).getByText('查额度').click();
+  const request=(await calls(page)).at(-1);
+  assert.equal(request.webProfile,b);
+  assert.equal(request.mode,'balance');
+  await walletReply(page,478);
+  assert.deepEqual((await studioData(page)).profiles.map(p=>p.balance.total),[158,478]);
+  await page.click('#close');
+  await page.click('.agent-quota');
+  await reply(page,'login');await walletReply(page,499);
+  const amounts=page.locator('.profile-wallet .balance-value');
+  assert.deepEqual(await amounts.allTextContents(),['—','$499.00']);
+  await page.click('#close');await page.click('.agent-profiles');
+  await page.locator('.studio-card').nth(1).getByText('重置窗口').click();
+  await press(page,'确认');
+  const profiles=(await studioData(page)).profiles;
+  assert.equal(profiles[0].webId,a);
+  assert.notEqual(profiles[1].webId,b);
+  assert.equal(profiles[1].balance,undefined);
+  assert.deepEqual(await page.evaluate(()=>retired),[{url:original,id:b}]);
+});
+test('不支持多窗口时阻止错用默认网页，提示升级 WebView',async t=>{
+  const page=await separateWallets(t,false);
+  await page.click('.agent-profiles');
+  await page.locator('.studio-card').first().getByText('查额度').click();
+  assert.match(await page.innerText('#toast'),/更新 Android System WebView/);
+  await page.click('#close');await page.click('.agent-quota');
+  await press(page,'刷新全部额度');
+  assert.equal((await calls(page)).length,0);
+  assert.match(await page.innerText('#body'),/无法隔离账号/);
+});

@@ -67,6 +67,74 @@ window.Studio = (() => {
     }
     return rows;
   }
+  // Allocate an opaque, stable browser identity, never a password or an account name.
+  function webProfiles(site) {
+    if (!profileWindows || !agentEntry(site)) return [];
+    return state.profiles.filter(p=>p.page===agentPage(site) && !p.retired);
+  }
+  function resetWindow(p) {
+    if (!profileWindows) return;
+    if (p.webId) Shiqian.retireAgentWeb(p.page,p.webId);
+    delete p.webId;
+    delete p.webConfirmed;
+    delete p.balance;
+    delete p.balanceIssue;
+    delete p.selected;
+  }
+  function prepareWindows() {
+    if (!profileWindows) return;
+    const seen = new Set();
+    for (const p of state.profiles) {
+      if (p.retired || !agentPages.includes(p.page)) continue;
+      if (!/^[a-f0-9]{32}$/.test(p.webId || '') || seen.has(p.webId)) {
+        // Old readings came from the shared browser. Never assign them to a new window.
+        p.webId = uid();
+        p.webConfirmed = false;
+        delete p.balance;
+        delete p.balanceIssue;
+        delete p.selected;
+      }
+      seen.add(p.webId);
+    }
+    let dirty = false;
+    for (const site of data.sites) if (webProfiles(site).length && (site.balance || site.balanceIssue)) {
+      delete site.balance;
+      delete site.balanceIssue;
+      dirty = true;
+    }
+    if (dirty) persist();
+  }
+  function resetPage(site) {
+    for (const p of webProfiles(site)) resetWindow(p);
+    save();
+  }
+  function enteringWindow(profile) {
+    const p = profileFor(profile.id);
+    if (!p || p.webId !== profile.webId || p.retired) return false;
+    // An interactive browser can change identity. Require a fresh confirmation
+    // before accepting unattended readings, even if the window is cancelled.
+    delete p.webConfirmed;
+    delete p.balance;
+    delete p.balanceIssue;
+    return save();
+  }
+  function updateReading(profile, value, result, interactive) {
+    const p = profileFor(profile.id);
+    if (!p || !p.webId || p.webId !== profile.webId || p.retired) return;
+    if (result === 'login' || result === 'verify' || result === 'isolation') {
+      delete p.webConfirmed;
+      delete p.balance;
+    }
+    if (result === 'balance' && validBalance(value)) {
+      if (interactive) return {total:value.total,unit:value.unit,at:Date.now()};
+      if (!p.webConfirmed) return;
+      p.balance = {total:value.total,unit:value.unit,at:Date.now()};
+      p.balanceIssue = '';
+    } else if (result !== 'skip') {
+      p.balanceIssue = balanceError(result);
+    }
+    save();
+  }
   function syncVault(changed = false) {
     if (multiAgent) {
       for (const p of state.profiles) {
@@ -75,6 +143,7 @@ window.Studio = (() => {
         if (p.slot && !bindings.some(b=>b.id===p.slot && p.page===b.page)) {
           // Keep records attached to the original identity. A new binding gets a fresh profile.
           if (p.name === '自动重登账号' && p.displayHint) p.name = p.displayHint;
+          resetWindow(p);
           delete p.slot;
           delete p.vault;
           p.retired = true;
@@ -90,6 +159,7 @@ window.Studio = (() => {
         p.slot=b.id;
         p.vault=true;
       }
+      prepareWindows();
       save();
       return;
     }
@@ -113,6 +183,13 @@ window.Studio = (() => {
     if (active.some(runnable)) rows.push(primary('一键重登 · ' + active.filter(runnable).length + ' 个账号',
       () => run([site],'batch')));
     const profiles = state.profiles.filter(p=>p.page===page);
+    if (profileWindows && webProfiles(site).length) {
+      rows.push(help(webSupported ? '每个账号都有独立窗口。首次点「查额度」登录对应账号，核对保存后可一起刷新。' : isolationHint));
+      if (!settings && webSupported) {
+        const ready=webProfiles(site).filter(p=>p.webConfirmed).length;
+        rows.push(bar(small('一键查额度',()=>run([site],'balance')),help('已核对 '+ready+'/'+webProfiles(site).length)));
+      }
+    }
     for (const p of profiles) {
       const view = linked.find(a=>a.id===p.id);
       const source = view || p;
@@ -127,18 +204,26 @@ window.Studio = (() => {
       const loginInfo = view ? (p.name==='自动重登账号'?p.method:view.mask) +
         (view.mask==='需重新绑定'?'':' · 密码已保存') : p.method;
       const controls = bar(automatic && !p.retired && small(view?'重登设置':'绑定重登',()=>configure(view?p.slot:p.id)),
-        small('去重登',()=>run([site],'single',p)),small('编辑',()=>editProfile(site,p)));
+        (!profileWindows || !p.retired) && small('去重登',()=>run([site],'single',p)),small('编辑',()=>editProfile(site,p)));
       const amount = p.balance ? data.hideBalances ? '已隐藏' : money(p.balance)+' · '+stamp(p.balance.at) : '暂无';
       rows.push(card(title,help(loginInfo + (p.selected?' · 上次网页确认':'')),
         node('b','studio-status',current),help('上次成功重登　'+stamp(source.lastLogin)),
-        !settings && help('网页额度　'+amount),controls,
-        !settings && bar(small('查额度',()=>run([site],'balanceView',p)),small('AI 测试',()=>open(p)))));
+        !settings && help('网页额度　'+ (p.balanceIssue ? p.balanceIssue+' · ' : '') +
+          (profileWindows && !p.webConfirmed && !p.retired ? '待登录核对' : amount)),controls,
+        !settings && bar((!profileWindows || !p.retired) && small('查额度',()=>run([site],
+          profileWindows && p.webConfirmed ? 'balance' : 'balanceView',p)),
+          small('AI 测试',()=>open(p)), profileWindows && p.webId && small('重置窗口',()=>confirmAction('重置此账号的网页窗口？',
+            profileName(p)+' 将需要重新网页登录。清除本机网页余额，保留自动重登设置及其他账号。',()=>{
+              resetWindow(p);
+              accounts(site);
+            },()=>accounts(site))))));
     }
     if (!profiles.length) rows.push(help('还没有绑定账号。保存本人邮箱或用户名后，可在这里逐个管理。'));
     rows.push(primary('添加自动重登账号',()=>configure(uid())),
       bar(small('添加账号档案',()=>editProfile(site)),small(settings?'全部账号与额度':'自动重登设置',()=>accounts(site,!settings))),
       help('仅已开启的邮箱或用户名参与一键重登。每个账号每天最多尝试一次。只有站点明确确认签到才显示已签到。'),
-      help('同域名共用当前网页登录。GitHub 和 LinuxDO 需手动登录。切换时请先退出旧账号，再核对身份。'));
+      help(profileWindows ? '自动重登与网页登录相互独立。每个窗口只登录对应的账号，登录错了请重置该窗口。' :
+        '同域名共用当前网页登录。GitHub 和 LinuxDO 需手动登录。切换时请先退出旧账号，再核对身份。'));
     sheet(settings?'自动重登设置':'多账号管理',...rows);
   }
   function accounts(site,settings=false) {
@@ -171,7 +256,9 @@ window.Studio = (() => {
       if (save()) goBack();
     })];
     if (p && !p.vault) rows.push(button('删除账号记录', 'option danger', () => confirmAction('删除账号记录？',
-      '关联的 AI 配置转为独立配置。官网登录状态和签到历史保留。', () => {
+      profileWindows ? '将清除该账号的独立网页窗口与额度。关联的 AI 配置转为独立配置，签到历史保留。' :
+        '关联的 AI 配置转为独立配置。官网登录状态和签到历史保留。', () => {
+        resetWindow(p);
         state.profiles = state.profiles.filter(a => a !== p);
         state.configs.forEach(c => { if (c.account === p.id) c.account = ''; });
         if (save()) goBack();
@@ -184,7 +271,11 @@ window.Studio = (() => {
     if (multiAgent && profile) profile=profileFor(profile.id);
     else if (via === 'agent') profile = state.profiles.find(a => a.vault && a.page === page);
     if (result === 'relogin') {
-      for (const a of state.profiles) if (a.page === page) a.selected = a === profile;
+      if (profileWindows && profile) {
+        delete profile.webConfirmed;
+        delete profile.balance;
+        delete profile.balanceIssue;
+      } else for (const a of state.profiles) if (a.page === page) a.selected = a === profile;
       // The previous website reading might belong to another account.
       delete site.balance;
     }
@@ -208,10 +299,26 @@ window.Studio = (() => {
     }
     save();
   }
-  function finish(p, reading) {
+  function finish(p, reading, fromBalances = false) {
     const site = data.sites.find(s => agentPage(s) === p.page);
     if (!site) return;
-    if (!reading) return accounts(site);
+    const backToList = () => fromBalances ? balanceSheet() : accounts(site);
+    if (!reading) return backToList();
+    if (profileWindows) {
+      sheet('核对网页账号',help('请确认在 ' + origin(p.page) + ' 的独立窗口里登录的是「' +
+        profileName(p) + '」。确认后，刷新全部额度将直接读取此窗口。'),
+        node('strong','',data.hideBalances ? '金额已隐藏' : money(reading)),
+        primary('确认保存到此账号',()=>{
+          p.balance = reading;
+          p.balanceIssue = '';
+          p.webConfirmed = true;
+          if (save()) { render(); backToList(); }
+        }),
+        button('账号不对，重置此窗口','option danger',()=>{
+          resetWindow(p); prepareWindows(); save(); render(); backToList();
+        }), button('暂不保存','option',backToList));
+      return;
+    }
     sheet('核对网页账号', help('请确认 ' + origin(p.page) + ' 当前登录的是「' + profileName(p) + '」再保存。本次读数仅来自网页。'),
       node('strong', '', data.hideBalances ? '金额已隐藏' : money(reading)), primary('确认保存到此账号', () => {
         p.balance = reading;
@@ -560,5 +667,5 @@ window.Studio = (() => {
   }
   syncVault();
   $('aiCenter').onclick = () => open();
-  return { accounts, boundProfiles, open, receive, keyChanged, finish, recordLogin, undoLogins, syncVault, busy: () => Boolean(batch) };
+  return { accounts, boundProfiles, webProfiles, enteringWindow, updateReading, resetPage, open, receive, keyChanged, finish, recordLogin, undoLogins, syncVault, busy: () => Boolean(batch) };
 })();

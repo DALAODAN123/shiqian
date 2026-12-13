@@ -1,6 +1,7 @@
 param(
     [string] $SdkRoot = (Join-Path $PSScriptRoot '.local/sdk'),
-    [string] $JavaRoot = $env:JAVA_HOME
+    [string] $JavaRoot = $env:JAVA_HOME,
+    [string] $DependencyRoot = (Join-Path $PSScriptRoot '.local/dependencies')
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -29,6 +30,29 @@ $sourceFiles = @(Get-ChildItem -Path "$main/java" -Recurse -Filter *.java | ForE
 $manifest = "$main/AndroidManifest.xml"
 $version = ([xml](Get-Content -LiteralPath $manifest -Raw -Encoding UTF8)).manifest.versionName
 New-Item -ItemType Directory -Path "$work/classes", "$work/dex", $out, $keyDir -Force | Out-Null
+# AndroidX WebKit supplies the supported multi-profile API for account windows.
+# Pin the exact Google Maven artifact for both offline checks and release builds.
+function Resolve-AndroidLibrary([string] $Artifact, [string] $Sha256) {
+    $name = [IO.Path]::GetFileName($Artifact)
+    $path = Join-Path $DependencyRoot $name
+    if (!(Test-Path -LiteralPath $path)) {
+        New-Item -ItemType Directory -Path $DependencyRoot -Force | Out-Null
+        Invoke-WebRequest -UseBasicParsing -Uri "https://dl.google.com/dl/android/maven2/androidx/$Artifact" -OutFile "$work/$name"
+        if ((Get-FileHash -LiteralPath "$work/$name").Hash -ne $Sha256) { throw "Unexpected AndroidX artifact: $name" }
+        Copy-Item -LiteralPath "$work/$name" -Destination $path
+    }
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $Sha256) { throw "AndroidX checksum mismatch: $name" }
+    return (Resolve-Path -LiteralPath $path).Path
+}
+$WebKitAar = Resolve-AndroidLibrary 'webkit/webkit/1.12.1/webkit-1.12.1.aar' '18a0a51ad129e0c8563f031d46c8a7e61169f56ae84e562a0d75686941262111'
+# Compile-only annotations, without Kotlin runtime dependencies.
+$annotations = Resolve-AndroidLibrary 'annotation/annotation/1.3.0/annotation-1.3.0.jar' '97dc45afefe3a1e421da42b8b6e9f90491477c45fc6178203e3a5e8a05ee8553'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$webkit = [IO.Compression.ZipFile]::OpenRead($WebKitAar)
+try {
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($webkit.GetEntry('classes.jar'), "$work/webkit.jar")
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($webkit.GetEntry('META-INF/androidx/webkit/webkit/LICENSE.txt'), "$work/webkit-license.txt")
+} finally { $webkit.Dispose() }
 foreach ($asset in @('index.html', 'dashboard.js', 'studio.js', 'style.css', 'checkin.js', 'direct.js', 'balance.js', 'art.js')) {
     if (-not (Test-Path -LiteralPath "$main/assets/$asset")) { throw "Missing asset: $asset" }
 }
@@ -42,15 +66,15 @@ try {
 } finally { Pop-Location }
 Invoke-BuildTool "$JavaRoot/bin/javac.exe" (@('-encoding', 'UTF-8', '-source', '8', '-target', '8',
     '-Xlint:-options', '-bootclasspath', "$tools/core-lambda-stubs.jar;$framework",
-    '-d', "$work/classes") + $sourceFiles)
+    '-classpath', "$work/webkit.jar;$annotations", '-d', "$work/classes") + $sourceFiles)
 Invoke-BuildTool "$JavaRoot/bin/jar.exe" @('cf', "$work/classes.jar", '-C', "$work/classes", '.')
 Invoke-BuildTool $java @('-cp', "$tools/lib/d8.jar", 'com.android.tools.r8.D8',
-    '--release', '--lib', $framework, '--min-api', '24', '--output', "$work/dex", "$work/classes.jar")
+    '--release', '--lib', $framework, '--min-api', '24', '--output', "$work/dex", "$work/classes.jar", "$work/webkit.jar")
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $apk = [IO.Compression.ZipFile]::Open("$work/raw.apk", [IO.Compression.ZipArchiveMode]::Update)
 try {
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk, "$work/dex/classes.dex", 'classes.dex') | Out-Null
+    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk, "$work/webkit-license.txt", 'META-INF/androidx/webkit/webkit/LICENSE.txt') | Out-Null
 } finally { $apk.Dispose() }
 Push-Location -LiteralPath $PSScriptRoot
 try {

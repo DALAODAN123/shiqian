@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private WebView home;
     private final SparseArray<SitePanel> sites = new SparseArray<>();
     private AgentAccount account;
+    AgentWindows agentWindows;
     private AiClient ai;
     private AppUpdates updates;
     private AgentLogin login;
@@ -77,6 +78,7 @@ public final class MainActivity extends Activity {
         }
         CookieManager.getInstance().setAcceptCookie(true);
         account = new AgentAccount(this);
+        agentWindows = new AgentWindows(this);
         home = new WebView(this);
         updates = new AppUpdates(this, home);
         ai = new AiClient(this, home);
@@ -170,6 +172,13 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String agentAccounts() {
             return account.summaries();
         }
+        @JavascriptInterface public boolean isolatedAgentWeb() {
+            return agentWindows.supported;
+        }
+        @JavascriptInterface public void retireAgentWeb(String page, String id) {
+            if (!AgentAccount.isPage(page) || id == null || !id.matches("[0-9a-f]{32}")) return;
+            runOnUiThread(() -> agentWindows.retire(page, id));
+        }
         @JavascriptInterface public void configureProfile(String page, String slot) {
             if (!AgentAccount.isPage(page) || !AgentAccount.valid(slot)) return;
             runOnUiThread(() -> {
@@ -239,8 +248,21 @@ public final class MainActivity extends Activity {
                 new Thread(login, "agent-daily-login").start();
                 return;
             }
+            String window = null;
+            if (data.has("webProfile")) {
+                if (!agentWindows.supported || !AgentAccount.isPage(url) ||
+                        !data.optString("webProfile","").matches("[0-9a-f]{32}")) {
+                    report(id, "isolation"); return;
+                }
+                window = AgentWindows.name(url, data.getString("webProfile"));
+            }
             if (balance && AgentAccount.isPage(url)) url = AgentAccount.originFor(url) + "/console/topup";
-            SitePanel panel = new SitePanel(this, id, checkFunction, url, label, data.optString("name"), mode);
+            SitePanel panel;
+            try {
+                panel = new SitePanel(this, id, checkFunction, url, label, data.optString("name"), mode, window);
+            } catch (RuntimeException | LinkageError unavailable) {
+                report(id, window == null ? "failed" : "isolation"); return;
+            }
             sites.put(id, panel);
             root.addView(panel, panel.isShownToUser() ? root.getChildCount() : 0);
             panel.begin(active, data.optBoolean("checkOnly"));
