@@ -48,9 +48,51 @@ window.Studio = (() => {
   const profileFor = id => state.profiles.find(a => a.id === id);
   const accountName = id => {
     const p = profileFor(id);
-    return p ? p.name + ' · ' + p.method + ' · ' + new URL(p.page).hostname : '独立配置';
+    return p ? profileName(p) + ' · ' + p.method + ' · ' + new URL(p.page).hostname : '独立配置';
   };
+  // Native account IDs link to local profiles. Only masked names cross the bridge.
+  function boundProfiles(site) {
+    const rows = [];
+    for (const p of state.profiles) {
+      if (!p.slot || p.page !== agentPage(site)) continue;
+      const b = bindings.find(b => b.id === p.slot && b.page === p.page);
+      if (!b) continue;
+      const view = {...p, mask:b.mask || '需重新绑定', enabled:b.enabled, state:b.state};
+      if (b.day === dayKey() && !(p.day === dayKey() && p.status === 'relogin')) {
+        view.day = b.day;
+        view.status = b.status;
+      }
+      view.lastLogin = Math.max(p.lastLogin || 0, b.lastLogin || 0);
+      rows.push(view);
+    }
+    return rows;
+  }
   function syncVault(changed = false) {
+    if (multiAgent) {
+      for (const p of state.profiles) {
+        // Keep the old profile ID and its AI configuration links intact.
+        if (p.vault && !p.slot) p.slot = 'legacy';
+        if (p.slot && !bindings.some(b=>b.id===p.slot && p.page===b.page)) {
+          // Keep records attached to the original identity. A new binding gets a fresh profile.
+          if (p.name === '自动重登账号' && p.displayHint) p.name = p.displayHint;
+          delete p.slot;
+          delete p.vault;
+          p.retired = true;
+        }
+      }
+      for (const b of bindings) {
+        let p=state.profiles.find(p=>p.page===b.page && (p.slot===b.id || p.id===b.id));
+        if (!p) {
+          p={id:b.id==='legacy'?uid():b.id, page:b.page, method:methods[2], name:'自动重登账号'};
+          state.profiles.push(p);
+        }
+        if (b.mask) p.displayHint = b.mask;
+        p.slot=b.id;
+        p.vault=true;
+      }
+      save();
+      return;
+    }
     const prior = state.profiles.find(a => a.vault);
     if (prior && (prior.page !== boundPage || changed)) delete prior.vault;
     if (boundPage && agentPages.includes(boundPage) && (!prior || !prior.vault)) {
@@ -59,10 +101,51 @@ window.Studio = (() => {
     }
     save();
   }
-  function accounts(site) {
+  function androidAccounts(site, settings) {
+    const page = agentPage(site);
+    const linked = boundProfiles(site);
+    const active = linked.filter(p=>p.enabled);
+    const on = active.filter(p => p.state !== 'blocked').length;
+    const rows = [help(new URL(page).hostname + ' · 已开启 ' + on + ' 个 · 今日已处理 ' +
+      active.filter(profileDone).length + '/' + active.length)];
+    const configure = slot => Shiqian.configureProfile(page,slot);
+    if (agentLimited()) rows.push(help('站点已限流，今天暂停自动重登。'));
+    if (active.some(runnable)) rows.push(primary('一键重登 · ' + active.filter(runnable).length + ' 个账号',
+      () => run([site],'batch')));
+    const profiles = state.profiles.filter(p=>p.page===page);
+    for (const p of profiles) {
+      const view = linked.find(a=>a.id===p.id);
+      const source = view || p;
+      const automatic = p.method === methods[2];
+      const stateLabel = !automatic ? '手动登录' : p.retired ? '已解绑' : !view ? '未绑定' : !view.enabled ? '已关闭' :
+        view.state === 'blocked' ? '已暂停' : '已开启';
+      const visibility = view && view.enabled && view.state!=='blocked'?'enabled':'muted';
+      const status = view ? profileStatus(view) : p.day===dayKey()?p.status:'unchecked';
+      const current = status==='unchecked'?'今日未处理':labels[status] || '待核对';
+      const mainName = view && p.name==='自动重登账号' ? view.mask : p.name;
+      const title = bar(node('strong','',mainName),node('span','agent-pill '+visibility,stateLabel));
+      const loginInfo = view ? (p.name==='自动重登账号'?p.method:view.mask) +
+        (view.mask==='需重新绑定'?'':' · 密码已保存') : p.method;
+      const controls = bar(automatic && !p.retired && small(view?'重登设置':'绑定重登',()=>configure(view?p.slot:p.id)),
+        small('去重登',()=>run([site],'single',p)),small('编辑',()=>editProfile(site,p)));
+      const amount = p.balance ? data.hideBalances ? '已隐藏' : money(p.balance)+' · '+stamp(p.balance.at) : '暂无';
+      rows.push(card(title,help(loginInfo + (p.selected?' · 上次网页确认':'')),
+        node('b','studio-status',current),help('上次成功重登　'+stamp(source.lastLogin)),
+        !settings && help('网页额度　'+amount),controls,
+        !settings && bar(small('查额度',()=>run([site],'balanceView',p)),small('AI 测试',()=>open(p)))));
+    }
+    if (!profiles.length) rows.push(help('还没有绑定账号。保存本人邮箱或用户名后，可在这里逐个管理。'));
+    rows.push(primary('添加自动重登账号',()=>configure(uid())),
+      bar(small('添加账号档案',()=>editProfile(site)),small(settings?'全部账号与额度':'自动重登设置',()=>accounts(site,!settings))),
+      help('仅已开启的邮箱或用户名参与一键重登。每个账号每天最多尝试一次。只有站点明确确认签到才显示已签到。'),
+      help('同域名共用当前网页登录。GitHub 和 LinuxDO 需手动登录。切换时请先退出旧账号，再核对身份。'));
+    sheet(settings?'自动重登设置':'多账号管理',...rows);
+  }
+  function accounts(site,settings=false) {
     syncAccount();
     syncVault();
     const page = agentPage(site);
+    if (multiAgent) return androidAccounts(site,settings);
     const rows = [help(new URL(page).hostname + ' · 同一域名共用当前网页登录。切换时请在官网退出旧账号，再选择对应方式登录。')];
     for (const p of state.profiles.filter(a => a.page === page)) {
       const status = p.day === dayKey() ? labels[p.status] : '今日未记录';
@@ -93,12 +176,13 @@ window.Studio = (() => {
         state.configs.forEach(c => { if (c.account === p.id) c.account = ''; });
         if (save()) goBack();
       }, goBack)));
-    if (p && p.vault) rows.push(help('要移除自动重登账号，请先在重登设置中关闭并删除登录资料。'));
+    if (p && p.vault) rows.push(help(multiAgent ? '要移除这个账号，请先在重登设置中删除登录资料，再删除账号档案。' : '要移除自动重登账号，请先在重登设置中关闭并删除登录资料。'));
     sheet(p ? '编辑账号' : '添加账号', ...rows);
   }
   function recordLogin(profile, site, result, via) {
     const page = agentPage(site);
-    if (via === 'agent') profile = state.profiles.find(a => a.vault && a.page === page);
+    if (multiAgent && profile) profile=profileFor(profile.id);
+    else if (via === 'agent') profile = state.profiles.find(a => a.vault && a.page === page);
     if (result === 'relogin') {
       for (const a of state.profiles) if (a.page === page) a.selected = a === profile;
       // The previous website reading might belong to another account.
@@ -128,7 +212,7 @@ window.Studio = (() => {
     const site = data.sites.find(s => agentPage(s) === p.page);
     if (!site) return;
     if (!reading) return accounts(site);
-    sheet('核对网页账号', help('请确认 ' + origin(p.page) + ' 当前登录的是「' + p.name + '」再保存。本次读数仅来自网页。'),
+    sheet('核对网页账号', help('请确认 ' + origin(p.page) + ' 当前登录的是「' + profileName(p) + '」再保存。本次读数仅来自网页。'),
       node('strong', '', data.hideBalances ? '金额已隐藏' : money(reading)), primary('确认保存到此账号', () => {
         p.balance = reading;
         save();
@@ -205,7 +289,7 @@ window.Studio = (() => {
     sheet('AI 连通测试', ...rows);
   }
   function editConfig(c) {
-    const name = field('配置名称', c ? c.name : filterAccount ? filterAccount.name : '');
+    const name = field('配置名称', c ? c.name : filterAccount ? profileName(filterAccount) : '');
     const account = field('关联账号', c ? c.account : filterAccount ? filterAccount.id : '',
       [['', '独立配置'], ...state.profiles.map(p => [p.id, accountName(p.id)])]);
     const url = field('HTTPS Base URL', c ? c.base : origin(filterPage || agentPages[0]) + '/v1', 'url', 1000);
@@ -476,5 +560,5 @@ window.Studio = (() => {
   }
   syncVault();
   $('aiCenter').onclick = () => open();
-  return { accounts, open, receive, keyChanged, finish, recordLogin, undoLogins, syncVault, busy: () => Boolean(batch) };
+  return { accounts, boundProfiles, open, receive, keyChanged, finish, recordLogin, undoLogins, syncVault, busy: () => Boolean(batch) };
 })();

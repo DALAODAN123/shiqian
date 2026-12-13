@@ -54,20 +54,36 @@ function canonicalLink(url) {
 const needsRelogin = agentEntry;
 const processed = result => ['done', 'manual', 'visited', 'relogin', 'loggedIn'].includes(result);
 const requiresLogin = result => ['login', 'verify', 'needsRelogin', 'accountError', 'loginUnknown'].includes(result);
+// Android 1.4.2 exposes masked, per-account state. iOS and older builds
+// continue using the original single-account bridge.
+const multiAgent = Boolean(window.Shiqian && window.Shiqian.agentAccounts);
+let bindings = [];
 let agent = 'off';
 let boundPage = '';
 function syncAccount() {
   try {
+    if (multiAgent) {
+      bindings = JSON.parse(window.Shiqian.agentAccounts()).filter(b => agentPages.includes(b.page));
+      return;
+    }
     agent = window.Shiqian.agentState();
     boundPage = agent === 'off' ? '' : window.Shiqian.agentPage();
   } catch (_) {
+    if (multiAgent) return; // A temporarily unavailable bridge must not detach existing profiles.
     agent = 'off';
     boundPage = '';
   }
 }
 syncAccount();
-const enrolled = site => Boolean(boundPage) && agentPage(site) === boundPage;
-const canRelogin = site => enrolled(site) && agent === 'ready' &&
+const allBindings = site => bindings.filter(b => b.page === agentPage(site));
+const enrolled = site => multiAgent ? allBindings(site).length > 0 : Boolean(boundPage) && agentPage(site) === boundPage;
+const profilesFor = site => multiAgent && window.Studio && agentEntry(site) ? Studio.boundProfiles(site) : [];
+const profileDone = p => p.day === dayKey() && ['done','loggedIn','relogin'].includes(p.status);
+const pendingProfile = p => p.enabled && !profileDone(p);
+const agentLimited = () => bindings.some(b => b.limited || (b.day === dayKey() && b.status === 'limited'));
+const runnable = p => pendingProfile(p) && !agentLimited() && p.state === 'ready' &&
+  !(p.day === dayKey() && ['verify','accountError','limited','loginUnknown','needsRelogin'].includes(p.status));
+const canRelogin = site => multiAgent ? profilesFor(site).some(runnable) : enrolled(site) && agent === 'ready' &&
   !(site.lastDay === dayKey() && ['verify', 'loginUnknown', 'accountError', 'limited', 'needsRelogin'].includes(site.last));
 function receipt(result, via) {
   if (via === 'agent' && result === 'done') return '自动重登 · 已签到';
@@ -76,7 +92,12 @@ function receipt(result, via) {
   return labels[result];
 }
 const newSite = spec => Object.assign({ label: '', joined: false, last: '', signed: '' }, spec);
-const complete = site => site.signed === periodKey(site);
+function complete(site) {
+  const today = site.signed === periodKey(site);
+  if (today && site.outcome === 'manual') return true;
+  const profiles = profilesFor(site).filter(p => p.enabled);
+  return profiles.length ? profiles.every(profileDone) : today;
+}
 const awaitingReceipt = site => site.submittedDay === periodKey(site);
 let data = JSON.parse(localStorage.getItem(storeKey) || 'null') ||
   { sites: presets.map(newSite), history: [], auto: false, lastAuto: '' };
@@ -122,6 +143,11 @@ if (!data.flowMigrated) {
 function statusFor(site) {
   if (complete(site)) return site.outcome;
   if (needsRelogin(site)) {
+    const left = profilesFor(site).filter(pendingProfile);
+    if (left.length) {
+      if (left.some(runnable)) return 'unchecked';
+      return profileStatus(left[0]);
+    }
     if (enrolled(site) && agent === 'blocked') return 'accountError';
     if (site.last && site.lastDay === dayKey() && enrolled(site)) return site.last;
     return canRelogin(site) ? 'unchecked' : 'needsRelogin';
@@ -130,6 +156,20 @@ function statusFor(site) {
   if (awaitingReceipt(site)) return 'unconfirmed';
   if (site.last && site.lastDay === periodKey(site)) return site.last;
   return site.joined ? 'unchecked' : 'login';
+}
+
+function profileName(p) {
+  if (!multiAgent) return p.name;
+  const binding = bindings.find(b => b.page === p.page && b.id === p.slot);
+  return binding && p.name === '自动重登账号' ? binding.mask || p.name : p.name;
+}
+
+function profileStatus(p) {
+  if (profileDone(p)) return p.status;
+  if (p.state === 'blocked') return 'accountError';
+  if (p.day === dayKey() && p.status) return p.status;
+  if (agentLimited() && p.enabled) return 'limited';
+  return p.state === 'used' ? 'loginUnknown' : 'unchecked';
 }
 
 function node(tag, className, content) {
@@ -184,7 +224,7 @@ function record(site, result, via = '', profile = null) {
   const time = pad(now.getUTCHours()) + ':' + pad(now.getUTCMinutes());
   const previous = data.history.find(e => e.day === day && e.url === site.url && (e.period || e.day) === period);
   if (profile || !previous || previous.result !== result || (previous.via || '') !== via) {
-    data.history.unshift({ day, time, name: profile ? site.name + ' · ' + profile.name : site.name,
+    data.history.unshift({ day, time, name: profile ? site.name + ' · ' + profileName(profile) : site.name,
       profileId: profile ? profile.id : undefined, url: site.url, result, via, period });
     data.history.length = Math.min(500, data.history.length);
   }
@@ -231,7 +271,7 @@ function render() {
   if (!total) list.append(node('p', 'empty', '添加常用站点后，就可以在这里签到'));
   data.sites.forEach(site => {
     const signed = complete(site);
-    const open = () => run([site], 'single');
+    const open = () => multiAgent && agentEntry(site) && enrolled(site) ? Studio.accounts(site) : run([site], 'single');
     const row = node('div', 'item');
     const entry = button('', 'identity', open);
     const status = statusFor(site);
@@ -241,6 +281,12 @@ function render() {
     if (signed && site.outcome === 'loggedIn') detail = '奖励到账待确认';
     else if (signed && site.outcome === 'done') detail = ({ agent: '自动重登', api: '接口确认', web: '网页确认' })[site.outcomeVia] || '';
     if (agentEntry(site) && !needsHelp) detail = new URL(site.url).hostname;
+    const assigned = profilesFor(site).filter(p => p.enabled);
+    if (assigned.length) {
+      const count = assigned.filter(profileDone).length;
+      detail = assigned.length === 1 ? assigned[0].mask + ' · ' + labels[profileStatus(assigned[0])] :
+        '已处理 ' + count + '/' + assigned.length + ' · 已签到 ' + assigned.filter(p => profileDone(p) && p.status === 'done').length;
+    }
     if (flowEntry(site) && !needsHelp) detail = '北京时间 12:00 重置';
     entry.append(...identity(site, detail));
     if (site.balance && balanceSupported(site) && !data.hideBalances) {
@@ -257,6 +303,9 @@ function render() {
     const autoAction = !signed && canRelogin(site) && !needsHelp;
     if (autoAction) state = '自动重登';
     if (signed) state = ({ visited: '已访问', relogin: '已重登', loggedIn: '已重登', manual: '手动记录' })[site.outcome] || '已签到';
+    if (assigned.length && !signed && autoAction) state = '一键重登';
+    if (assigned.length && signed && site.outcome !== 'manual') state =
+      assigned.every(p => p.status === 'done') ? '已签到' : '已重登';
     const action = button(state, 'badge' + (signed ? ' signed' : needsHelp ? ' warn' : ''), open);
     if (autoAction) action.onclick = () => run([site], 'batch');
     const more = button('', 'more', () => manage(site));
@@ -274,7 +323,11 @@ function render() {
       const profiles = button('多账号', 'agent-profiles', () => Studio.accounts(site));
       profiles.disabled = Boolean(job);
       tools.append(profiles, setup, quota);
-      if (enrolled(site)) tools.append(node('span', 'agent-state', agent === 'blocked' ? '已暂停' : '已开启'));
+      if (multiAgent && enrolled(site)) {
+        const on = assigned.filter(p => p.state !== 'blocked').length;
+        tools.append(node('span', 'agent-state', on ? '已开启 ' + on + ' 个' : '已暂停'));
+      }
+      else if (enrolled(site)) tools.append(node('span', 'agent-state', agent === 'blocked' ? '已暂停' : '已开启'));
       row.append(tools);
     }
     if (job) {
@@ -290,7 +343,8 @@ function render() {
           action.textContent = '刷新中';
           entry.disabled = action.disabled = true;
         } else if (agentEntry(site) && ['batch', 'auto'].includes(job.mode)) {
-          entry.querySelector('small').textContent = '正在自动重登';
+          const who = job.people.get(active[0]);
+          entry.querySelector('small').textContent = who ? '重登中 · ' + who.mask : '正在自动重登';
           action.textContent = '登录中';
           entry.disabled = action.disabled = true;
         }
@@ -437,6 +491,12 @@ function balanceSheet() {
 window.accountChanged = function (page = agentPages[0]) {
   syncAccount();
   if (window.Studio) Studio.syncVault(true);
+  if (multiAgent) {
+    const current = data.sites.find(s => agentPage(s) === page);
+    render();
+    if (current) Studio.accounts(current,true);
+    return;
+  }
   const site = data.sites.find(s => agentPage(s) === page);
   if (site && !complete(site)) {
     site.lastDay = site.last = '';
@@ -447,6 +507,7 @@ window.accountChanged = function (page = agentPages[0]) {
   toast(agent === 'off' ? '已关闭自动重登并删除登录信息' : agent === 'used' ? '已保存，明天生效' : '已开启自动重登，点一键签到即可使用');
 };
 function configureAgent(site) {
+  if (multiAgent) return Studio.accounts(site,true);
   if (!window.Shiqian || !window.Shiqian.configureAgent) return toast('请在拾签安卓应用内设置');
   const page = agentPage(site);
   if (page && !job) window.Shiqian.configureAgent(page);
@@ -458,6 +519,7 @@ function forgetAgent(site) {
     return false;
   }
   syncAccount();
+  if (multiAgent) Studio.syncVault();
   return true;
 }
 function manage(site) {
@@ -631,12 +693,24 @@ function resultSheet() {
     login: '登录并签到', verify: '验证并继续', needsRelogin: '去重登', accountError: '手动登录', loginUnknown: '去核对',
     unconfirmed: '核对结果', ready: '去签到', full: '去查看', disabled: '去查看'
   };
-  const interactive = pending.filter(site => requiresLogin(statusFor(site)));
+  const interactive = pending.filter(site => requiresLogin(statusFor(site)) || profilesFor(site).some(needsAssistance));
+  const actions = interactive.reduce((n, site) => n + Math.max(1, profilesFor(site).filter(needsAssistance).length), 0);
   const rows = [];
+  const accountResults = multiAgent ? data.sites.flatMap(s => profilesFor(s).filter(p => p.enabled && profileDone(p))) : [];
   if (pending.length) {
-    rows.push(node('h3', 'result-title', '待处理　' + pending.length));
+    rows.push(node('h3', 'result-title', '待处理　' + pending.length + (multiAgent ? ' 个站点' : '')));
     for (const site of pending) {
       const status = statusFor(site);
+      const accounts = profilesFor(site).filter(pendingProfile);
+      if (accounts.length) {
+        for (const p of accounts) {
+          const problem = profileStatus(p);
+          const row = button('', 'template result-row agent-result', () => Studio.accounts(site));
+          row.append(...identity(site, p.mask + ' · ' + labels[problem]), node('span','result-action','处理账号'));
+          rows.push(row);
+        }
+        continue;
+      }
       const row = button('', 'template result-row', () => run([site], requiresLogin(status) ? 'assist' : 'review'));
       let action = actionLabels[status] || '打开网页';
       if (status === 'login' && new URL(site.url).hostname === 'freegg.app') action = '去登录';
@@ -644,18 +718,31 @@ function resultSheet() {
       if (awaitingReceipt(site) && requiresLogin(status)) action = status === 'login' ? '登录后核对' : '验证后核对';
       row.append(...identity(site, labels[status]), node('span', 'result-action', action));
       rows.push(row);
-      if (agentEntry(site) && (!enrolled(site) || agent === 'blocked') && window.Shiqian.configureAgent) {
+      if (agentEntry(site) && (!enrolled(site) || agent === 'blocked') && (multiAgent || window.Shiqian.configureAgent)) {
         rows.push(button(!enrolled(site) ? '开启 AgentRouter 自动重登' : '更新 AgentRouter 重登账号', 'option account', () => configureAgent(site)));
       }
     }
-    if (interactive.length > 1) {
-      rows.push(button('依次处理登录与验证（' + interactive.length + '）', 'primary', () => run(interactive, 'assist')));
+    if (actions > 1) {
+      rows.push(button('依次处理登录与验证（' + actions + '）', 'primary', () => run(interactive, 'assist')));
+    }
+  }
+  if (accountResults.length) {
+    rows.push(node('h3','result-title','AgentRouter · 重登结果'));
+    for (const p of accountResults) {
+      const row=node('div','history-line resolved');
+      row.append(icon('tick'),node('strong','',p.mask),node('span','good',labels[p.status]));
+      rows.push(row);
     }
   }
   if (finished.length) {
-    rows.push(node('h3', 'result-title', '已处理　' + finished.length));
+    rows.push(node('h3', 'result-title', '已处理　' + finished.length + (multiAgent ? ' 个站点' : '')));
     for (const site of finished) {
       const row = node('div', 'history-line resolved');
+      const profiles = profilesFor(site).filter(p => p.enabled);
+      if (profiles.length && site.outcome !== 'manual') {
+        rows.push(button('AgentRouter · 已处理 ' + profiles.length + ' 个账号　›','option account',()=>Studio.accounts(site)));
+        continue;
+      }
       row.append(icon('tick'), node('strong', '', site.name), node('span', 'good', receipt(site.outcome, site.outcomeVia)));
       rows.push(row);
     }
@@ -663,6 +750,9 @@ function resultSheet() {
   sheet('签到结果', ...rows);
 }
 
+function needsAssistance(p) {
+  return pendingProfile(p) && requiresLogin(profileStatus(p));
+}
 function run(sites, mode, profile = null) {
   if (job || !sites.length) return;
   closeSheet();
@@ -674,9 +764,30 @@ function run(sites, mode, profile = null) {
     persist();
   }
   syncAccount();
-  const queue = sites.filter(s => !silent || ((!needsRelogin(s) || canRelogin(s)) &&
-    !awaitingReceipt(s) && statusFor(s) !== 'limited'));
-  job = { queue, mode, profile, total: queue.length, active: new Map(), periods: new Map(),
+  if (multiAgent) Studio.syncVault();
+  const queue = [], waiting = new Map();
+  for (const site of sites) {
+    if (mode === 'assist' && !profile && multiAgent && agentEntry(site)) {
+      const people = profilesFor(site).filter(needsAssistance);
+      if (people.length) {
+        waiting.set(site,people);
+        queue.push(...people.map(() => site));
+        continue;
+      }
+    }
+    if (silent && (awaitingReceipt(site) || statusFor(site) === 'limited')) continue;
+    if (silent && needsRelogin(site)) {
+      if (!canRelogin(site)) continue;
+      if (multiAgent) {
+        const people = profilesFor(site).filter(runnable);
+        waiting.set(site,people);
+        queue.push(...people.map(() => site));
+        continue;
+      }
+    }
+    queue.push(site);
+  }
+  job = { queue, mode, profile, waiting, people:new Map(), total: queue.length, active: new Map(), periods: new Map(),
     limit: silent || mode === 'balance' ? 3 : 1 };
   next();
 }
@@ -684,20 +795,35 @@ function run(sites, mode, profile = null) {
 function next() {
   if (!job) return;
   while (job.queue.length && job.active.size < job.limit) {
-    const site = job.queue.shift();
+    // Only one native sign-in can run at a time, including across both origins.
+    const index = job.queue.findIndex(site => !job.waiting.has(site) || job.people.size === 0);
+    if (index < 0) break;
+    const site = job.queue.splice(index,1)[0];
     const id = nextRequest++;
+    const person = job.waiting.has(site) ? job.waiting.get(site).shift() : null;
+    const automatic = job.mode === 'batch' || job.mode === 'auto';
+    if (person) {
+      if (automatic && (!runnable(person) || !allBindings(site).some(b =>
+        b.id === person.slot && b.enabled && b.state === 'ready'))) continue;
+      job.people.set(id, person);
+    }
+    const display = person || job.profile;
     job.active.set(id, site);
     job.periods.set(id, periodKey(site));
     try {
       window.Shiqian.start(JSON.stringify({
-        id, mode: job.mode, url: agentPage(site) || site.url, label: agentEntry(site) ? '' : site.label, name: job.profile ? job.profile.name + ' · ' + job.profile.method : site.name,
-        autoLogin: ['batch', 'auto'].includes(job.mode) && canRelogin(site),
+        id, mode: job.mode, url: agentPage(site) || site.url, label: agentEntry(site) ? '' : site.label,
+        name: display && !automatic ? profileName(display) + ' · ' + display.method : site.name,
+        profileSlot: person && automatic ? person.slot : undefined,
+        autoLogin: automatic && (multiAgent ? !!person : canRelogin(site)),
         checkOnly: balanceMode(job.mode) || awaitingReceipt(site)
       }));
     } catch (_) {
       job.active.delete(id);
+      job.people.delete(id);
+      if (person) Studio.recordLogin(person,site,'failed','agent');
       if (balanceMode(job.mode)) { saveBalance(site, null, 'network'); persist(); }
-      else record(site, 'failed');
+      else record(site, 'failed',person ? 'agent' : '',person);
       if (job.mode === 'single') toast('站点打开失败，请重试');
     }
   }
@@ -752,7 +878,12 @@ window.siteResult = function (id, result, method, snapshot) {
   if (!job || !job.active.has(id)) return;
   if (result === 'cancel') return stopRun();
   const site = job.active.get(id);
+  const person = job.people.get(id) || job.profile;
+  job.people.delete(id);
   job.active.delete(id);
+  if (person && ['limited', 'needsRelogin'].includes(result) && job.waiting.has(site)) {
+    job.queue = job.queue.filter(s => !job.waiting.has(s));
+  }
   if (balanceMode(job.mode)) {
     saveBalance(site, snapshot, result);
     if (job.profile && result === 'balance' && !site.balanceIssue) job.reading = site.balance;
@@ -773,8 +904,8 @@ window.siteResult = function (id, result, method, snapshot) {
   if (result !== 'skip' && !Object.prototype.hasOwnProperty.call(labels, result)) result = 'failed';
   if (result === 'skip' && awaitingReceipt(site) && !requiresLogin(statusFor(site))) result = 'unconfirmed';
   if (result !== 'skip') {
-    if (agentEntry(site) && window.Studio) Studio.recordLogin(job.profile, site, result, via);
-    record(site, result, via, job.profile);
+    if (agentEntry(site) && window.Studio) Studio.recordLogin(person, site, result, via);
+    record(site, result, via, person);
     if (job.mode === 'single') toast(site.name + ' · ' + receipt(result, via));
   }
   next();
@@ -798,10 +929,15 @@ function autoRun() {
   }
 }
 function refreshClock() {
-  if (dayKey() !== displayedDay || periodKey(flowPreset) !== displayedPeriod) render();
+  if (dayKey() !== displayedDay || periodKey(flowPreset) !== displayedPeriod) {
+    if (multiAgent) syncAccount();
+    render();
+  }
 }
 window.onForeground = function () {
+  if (multiAgent && !window.Studio) return;
   syncAccount();
+  if (multiAgent && window.Studio) { Studio.syncVault(); render(); }
   refreshClock();
   autoRun();
   if (window.Shiqian && Shiqian.updateApp) Shiqian.updateApp('startup');
@@ -892,5 +1028,9 @@ $('close').onclick = closeSheet;
 $('shade').onclick = event => { if (event.target === $('shade')) closeSheet(); };
 document.addEventListener('keydown', event => { if (event.key === 'Escape') closeSheet(); });
 setInterval(refreshClock, 30000);
+// The deferred Studio script supplies the Android profile mapping at DOMContentLoaded.
+if (multiAgent) document.addEventListener('DOMContentLoaded', () => { render(); autoRun(); }, {once:true});
+else {
 render();
 autoRun();
+}

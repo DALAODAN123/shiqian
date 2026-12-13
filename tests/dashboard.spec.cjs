@@ -924,3 +924,139 @@ test('满额允许当日再试，访问、重登和已领分开展示，首开�
   assert.equal(await page.textContent('#count'), '6');
   assert.equal(await page.isHidden('#running'), true);
 });
+
+async function multiPhone(t, width=390) {
+  const page=await dashboard(t,width);
+  await page.evaluate(url=>{
+    data.sites=[data.sites[5]];
+    persist();
+    localStorage.setItem('shiqian.studio.v1',JSON.stringify({
+      profiles:[{page:url,method:'邮箱 / 用户名',name:'原账号',id:'previous',vault:true}],
+      configs:[{id:'demo',account:'previous'}]
+    }));
+  },original);
+  await page.addInitScript(url=>{
+    window.bound=[
+      {id:'legacy',page:url,state:'ready',mask:'de***42@example.invalid',enabled:true},
+      {id:'a'.repeat(32),page:url,state:'ready',mask:'da***an',enabled:true},
+      {id:'b'.repeat(32),page:url,state:'paused',mask:'wo***23',enabled:false},
+      {id:'c'.repeat(32),page:url,state:'ready',mask:'te***er',enabled:true}
+    ];
+    window.Shiqian.agentAccounts=()=>JSON.stringify(window.bound);
+    window.Shiqian.configureProfile=(page,slot)=>{window.setting={page,slot};};
+  },original);
+  await page.reload();
+  return page;
+}
+const agentReply = (page,result) => page.evaluate(status=>{
+  const id=window.pending.shift();
+  const entry=window.requests.find(x=>x.id===id);
+  const account=bound.find(a=>a.id===entry.profileSlot);
+  Object.assign(account,{day:dayKey(),status,state:status==='accountError'?'blocked':'used'});
+  window.siteResult(id,status,'agent');
+},result);
+test('安卓重登设置显示原绑定和暂停状态，保留旧账号关联，无需再次输入密码', async t=>{
+  const page=await multiPhone(t,320);
+  await page.click('.agent-setup');
+  const body=page.locator('#body');
+  assert.match(await body.innerText(),/已开启 3 个/);
+  assert.equal(await body.locator('.agent-pill.enabled').count(),3);
+  assert.equal(await body.locator('.studio-card').count(),4);
+  assert.match(await body.innerText(),/de\*\*\*42@example\.invalid/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await body.locator('.studio-card').first().getByText('重登设置',{exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.setting),{page:original,slot:'legacy'});
+  const saved=await studioData(page);
+  assert.equal(saved.configs[0].account,saved.profiles[0].id);
+  assert.equal(saved.profiles[0].name,'原账号');
+  await page.evaluate(()=>window.accountChanged());
+  assert.equal((await studioData(page)).profiles.length,4);
+});
+test('多账号重登按账号排队，验证不阻塞后续，暂停的不执行，成功不覆盖失败',async t=>{
+  const page=await multiPhone(t);
+  await page.click('#batch');
+  assert.equal((await calls(page)).length,1);
+  await agentReply(page,'done');
+  assert.equal(await page.textContent('#count'),'0');
+  await agentReply(page,'verify');
+  await agentReply(page,'loggedIn');
+  const tasks=await calls(page);
+  assert.deepEqual(tasks.map(x=>x.profileSlot),['legacy','a'.repeat(32),'c'.repeat(32)]);
+  assert.ok(tasks.every(x=>x.autoLogin && !x.checkOnly && !JSON.stringify(x).includes('***')));
+  assert.equal(await page.textContent('#count'),'0');
+  assert.match(await page.locator('.result-row').innerText(),/da\*\*\*an.*需验证/);
+  assert.match(await page.locator('#body').innerText(),/奖励待确认/);
+  const state=await studioData(page);
+  assert.deepEqual(state.profiles.map(p=>p.status),['done','verify',undefined,'loggedIn']);
+  await page.click('#close');
+  await page.click('#batch');
+  assert.equal((await calls(page)).length,3);
+  await page.locator('.result-row').click();
+  await page.locator('.studio-card').nth(1).getByText('去重登').click();
+  assert.equal((await calls(page)).at(-1).autoLogin,false);
+  await reply(page,'relogin');
+  assert.equal(await page.textContent('#count'),'1');
+});
+test('多账号每日首开、限流、停止和迟到回执按各自状态处理，查额独立',async t=>{
+  const page=await multiPhone(t);
+  await page.evaluate(()=>{data.auto=true;data.lastAuto='';window.onForeground()});
+  assert.equal((await calls(page))[0].mode,'auto');
+  await agentReply(page,'limited');
+  assert.equal((await calls(page)).length,1);
+  await page.click('#close');
+  await page.click('#balances');
+  await page.getByText('刷新全部额度').click();
+  const quota=(await calls(page)).at(-1);
+  assert.equal(quota.autoLogin,false);
+  assert.equal(quota.profileSlot,undefined);
+  await reply(page,'skip');
+  await page.click('#close');
+  await midnight(page); await foreground(page);
+  const entry=(await calls(page)).at(-1);
+  assert.equal(entry.mode,'auto');
+  await page.click('#cancel');
+  await reply(page,'done',entry.id);
+  assert.equal(await page.textContent('#count'),'0');
+  assert.equal((await calls(page)).length,3);
+});
+test('全部完成后新增账号仍可补跑，跨域和密码错误账号不混用',async t=>{
+  const page=await multiPhone(t);
+  await page.evaluate(()=>{bound.splice(1);window.accountChanged();window.closeSheet()});
+  await page.click('#batch');await agentReply(page,'done');
+  assert.equal(await page.textContent('#count'),'1');
+  await page.evaluate(()=>{
+    bound.push({id:'d'.repeat(32),page:agentPages[1],mask:'mi***or',state:'ready',enabled:true});
+    bound.push({id:'e'.repeat(32),page:agentPages[0],mask:'ne***er',state:'ready',enabled:true});
+    window.accountChanged();window.closeSheet();
+  });
+  assert.equal(await page.textContent('#count'),'0');
+  await page.click('#batch');
+  assert.deepEqual((await calls(page)).map(x=>x.profileSlot),['legacy','e'.repeat(32)]);
+  await agentReply(page,'accountError');
+  assert.match(await page.locator('.result-row').innerText(),/重登暂停/);
+  assert.equal(await page.textContent('#count'),'0');
+});
+
+test('两个需本人验证的账号在结果页依次打开，不会再提交自动登录',async t=>{
+  const page=await multiPhone(t);
+  await page.click('.agent-setup');
+  await page.locator('#body').getByText('一键重登 · 3 个账号').click();
+  await agentReply(page,'verify');
+  await agentReply(page,'accountError');
+  await agentReply(page,'done');
+  assert.equal(await page.locator('.result-row').count(),2);
+  await page.getByText('依次处理登录与验证（2）').click();
+  const first=(await calls(page)).at(-1);
+  assert.equal(first.mode,'assist');
+  assert.equal(first.name,'原账号 · 邮箱 / 用户名');
+  assert.equal(first.autoLogin,false);
+  assert.equal(first.profileSlot,undefined);
+  await reply(page,'relogin');
+  const second=(await calls(page)).at(-1);
+  assert.match(second.name,/da\*\*\*an/);
+  assert.equal(second.autoLogin,false);
+  await reply(page,'relogin');
+  assert.equal(await page.textContent('#count'),'1');
+  assert.equal((await calls(page)).filter(x=>x.autoLogin).length,3);
+  assert.equal((await studioData(page)).profiles[3].status,'done');
+});

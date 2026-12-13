@@ -20,6 +20,10 @@ final class AgentLogin implements Runnable {
     private final String origin;
     private final MainActivity owner;
     private volatile boolean cancelled;
+    private volatile boolean submitted;
+
+    boolean submitted() { return submitted; }
+    void record(String result) { account.result(result, submitted); }
     private volatile boolean paused;
     private volatile HttpsURLConnection pending;
 
@@ -45,7 +49,6 @@ final class AgentLogin implements Runnable {
     }
 
     private String attempt() {
-        boolean submitted = false;
         try {
             if (!account.eligible(page)) return "needsRelogin";
             JSONObject info = request(null);

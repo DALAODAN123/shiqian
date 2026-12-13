@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
     private final Runnable loginTimeout = () -> {
         if (login == null) return;
         login.cancel();
-        finishLogin(login, "used".equals(account.state()) ? "loginUnknown" : "network");
+        finishLogin(login, login.submitted() ? "loginUnknown" : "network");
     };
     private String checkFunction;
     String balanceFunction;
@@ -167,16 +167,22 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String agentPage() {
             return account.boundPage();
         }
-        @JavascriptInterface public void configureAgent(String page) {
-            if (!AgentAccount.isPage(page)) return;
+        @JavascriptInterface public String agentAccounts() {
+            return account.summaries();
+        }
+        @JavascriptInterface public void configureProfile(String page, String slot) {
+            if (!AgentAccount.isPage(page) || !AgentAccount.valid(slot)) return;
             runOnUiThread(() -> {
-                if (!active || isFinishing() || isDestroyed() || login != null || sites.size() > 0) return;
-                account.settings(MainActivity.this, page, () -> home.evaluateJavascript(
-                        "window.accountChanged(" + JSONObject.quote(page) + ")", null));
+                if (!canUpdate()) return;
+                AgentAccount entry = account.select(slot);
+                if (!entry.boundPage().isEmpty() && !entry.boundPage().equals(page)) return;
+                if (AgentAccount.LEGACY.equals(slot) && entry.boundPage().isEmpty()) return;
+                entry.settings(MainActivity.this,page,() -> home.evaluateJavascript(
+                        "window.accountChanged(" + JSONObject.quote(page) + "," + JSONObject.quote(slot) + ")",null));
             });
         }
         @JavascriptInterface public boolean forgetAgent(String page) {
-            return account.forget(page);
+            return account.forgetPage(page);
         }
         @JavascriptInterface public void start(String payload) {
             runOnUiThread(() -> open(payload));
@@ -221,12 +227,14 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (data.optBoolean("autoLogin")) {
-                if (!active || login != null || !account.eligible(url) || !label.isEmpty() ||
+                String slot = data.optString("profileSlot","");
+                AgentAccount entry = AgentAccount.valid(slot) ? account.select(slot) : null;
+                if (!active || login != null || entry == null || !entry.eligible(url) || !label.isEmpty() ||
                         data.optBoolean("checkOnly") || !("batch".equals(mode) || "auto".equals(mode))) {
                     report(id, "needsRelogin");
                     return;
                 }
-                login = new AgentLogin(id, this, account, url);
+                login = new AgentLogin(id, this, entry, url);
                 home.postDelayed(loginTimeout, 21000);
                 new Thread(login, "agent-daily-login").start();
                 return;
@@ -263,6 +271,7 @@ public final class MainActivity extends Activity {
         if (login != sender) return;
         home.removeCallbacks(loginTimeout);
         login = null;
+        sender.record(result);
         report(sender.id, result, "agent");
     }
 

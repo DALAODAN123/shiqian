@@ -101,11 +101,45 @@ public final class OfflineChecks extends Instrumentation {
         check(!account.forget(AgentAccount.ALT_PAGE), "removing alternate preserves original");
         check(!AgentAccount.isPage("https://ps.air-outer.com.example.org/login"), "reject lookalike");
         check(!AgentAccount.isPage("https://ps.air-outer.com:7443/login"), "reject nonstandard port");
+        // Simulate the exact unindexed 1.4.1 payload, including the original GCM binding.
+        ctx.getSharedPreferences("agent_account",Context.MODE_PRIVATE).edit().remove("identity").remove("hint").commit();
+        String summaries=account.summaries();
+        check(!summaries.contains(user) && !summaries.contains(generated) && summaries.contains("of***ne@"), "masked legacy identity");
+        AtomicReference<String> visible = new AtomicReference<>();
+        runOnMainSync(() -> {
+            AlertDialog dialog = account.settings(activity, AgentAccount.PAGE, () -> {});
+            List<EditText> fields = new ArrayList<>();
+            edits(dialog.getWindow().getDecorView(), fields);
+            visible.set(fields.get(0).getText().toString() + "/" + fields.get(1).length());
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        check((user+"/0").equals(visible.get()), "native name visible and password never populated");
+        check(new JSONObject(new String(account.loginBody(AgentAccount.PAGE), StandardCharsets.UTF_8))
+                .getString("password").equals(generated), "blank password retains original");
+        String slot = UUID.randomUUID().toString().replace("-","");
+        AgentAccount second = account.select(slot);
+        second.save(AgentAccount.PAGE,"two@example.invalid",UUID.randomUUID().toString(),true);
+        check(account.accounts().size()==2 && second.eligible(AgentAccount.PAGE), "second opt-in");
+        check(!second.eligible(AgentAccount.ALT_PAGE), "profile cannot use alternate domain");
+        check(second.enable(AgentAccount.PAGE,false) && !second.eligible(AgentAccount.PAGE), "paused");
+        check(second.enable(AgentAccount.PAGE,true) && second.eligible(AgentAccount.PAGE), "resume");
+        try {
+            account.select("00000000000000000000000000000000").save(AgentAccount.ALT_PAGE,user.toUpperCase(java.util.Locale.ROOT),generated,true);
+            throw new AssertionError("duplicate login");
+        } catch (IllegalArgumentException expected) { count++; }
         check(account.reserve(AgentAccount.PAGE) && !new AgentAccount(ctx).reserve(AgentAccount.PAGE), "daily limit");
+        check(second.reserve(AgentAccount.PAGE) && !second.reserve(AgentAccount.PAGE), "independent daily attempts");
+        second.result("loggedIn",true);
+        check(account.summaries().contains("loggedIn"), "login receipt preserved");
+        check(second.forget(AgentAccount.PAGE) && account.accounts().size()==1, "forget one only");
+        AgentAccount again=account.select("11111111111111111111111111111111");
+        again.save(AgentAccount.PAGE,"two@example.invalid",generated,true);
+        check(!again.reserve(AgentAccount.PAGE), "deleting and re-adding keeps the daily limit");
+        check(again.forget(AgentAccount.PAGE), "delete rebound test profile");
         account.block();
         check("blocked".equals(account.state()), "failed login locked");
-        runOnMainSync(() -> account.settings(activity, AgentAccount.PAGE, () -> home.evaluateJavascript("window.accountChanged()", null))
-                .getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+        check(account.forget(AgentAccount.PAGE), "delete legacy");
+        js("window.accountChanged(); closeSheet()");
         await("window.Shiqian.agentState()==='off' && !canRelogin(data.sites[5])", "remove settings");
         check(!ctx.getSharedPreferences("agent_account", Context.MODE_PRIVATE).contains("payload"), "removed payload");
         java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
@@ -123,6 +157,7 @@ public final class OfflineChecks extends Instrumentation {
         check("used".equals(account.state()) && !account.reserve(AgentAccount.ALT_PAGE), "daily limit after change");
         check(MainActivity.supportsBalance(AgentAccount.ALT_PAGE), "alternate quota path");
         check(account.forget(AgentAccount.ALT_PAGE), "forget alternate");
+        js("window.accountChanged(); closeSheet()");
     }
     private void testUpdates(Context ctx) throws Exception {
         await("!$('updates').hidden && typeof window.updateStatus === 'function'", "update bridge");
@@ -326,7 +361,7 @@ public final class OfflineChecks extends Instrumentation {
         // Exercise the real WebView polling, native callback, persisted reservation and result UI.
         final String function = (String) field("checkFunction");
         final SparseArray<SitePanel> panels = (SparseArray<SitePanel>)field("sites");
-        js("job={mode:'batch',queue:[],total:1,active:new Map([[37,data.sites[1]]]),limit:3};"
+        js("job={mode:'batch',queue:[],total:1,waiting:new Map(),people:new Map(),active:new Map([[37,data.sites[1]]]),limit:3};"
                 + "data.sites[1].signed=data.sites[1].submittedDay='';render()");
         runOnMainSync(() -> {
             SitePanel panel = new SitePanel(activity, 37, function, "https://apikey.casa/redeem", "", "casa", "batch");
@@ -361,7 +396,7 @@ public final class OfflineChecks extends Instrumentation {
         final String function = (String) field("checkFunction");
         final SparseArray<SitePanel> panels = (SparseArray<SitePanel>)field("sites");
         final String mode = only ? "balance" : "batch";
-        js("closeSheet();job={mode:'" + mode + "',queue:[],total:1,active:new Map([[38,data.sites[6]]]),limit:3};"
+        js("closeSheet();job={mode:'" + mode + "',queue:[],total:1,waiting:new Map(),people:new Map(),active:new Map([[38,data.sites[6]]]),limit:3};"
                 + "data.sites[6].signed=data.sites[6].submittedDay='';delete data.sites[6].balance;render()");
         runOnMainSync(() -> {
             SitePanel panel = new SitePanel(activity, 38, function, "https://ai.chatflowsai.com/custom/daily-checkin", "", "ChatflowsAI", mode);
